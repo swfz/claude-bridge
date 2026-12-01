@@ -11,6 +11,7 @@ import {
   userPrompt,
   readSessionSummary,
   readSessionSummaryFor,
+  readSessionTitle,
   readLastLines,
   readFirstLines,
   snippetText,
@@ -165,7 +166,39 @@ describe('readLastLines', () => {
   });
 });
 
+describe('readSessionTitle', () => {
+  const filler = (n) => Array.from({ length: n }, (_, i) => ({ type: 'progress', i }));
+
+  it('/rename → 先頭 40 行の外の ai-title → 最初の指示 の順で決める', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cb-title-'));
+    const file = join(dir, 's.jsonl');
+    await writeFile(file, jsonl([userRecord('最初の指示'), ...filler(45)]));
+    assert.deepEqual(await readSessionTitle(file), { title: '最初の指示', customTitle: '' });
+
+    await appendFile(file, jsonl([{ type: 'ai-title', aiTitle: '自動のタイトル' }]));
+    assert.deepEqual(await readSessionTitle(file), { title: '自動のタイトル', customTitle: '' });
+
+    await appendFile(file, jsonl([{ type: 'custom-title', customTitle: '付け直し' }]));
+    assert.deepEqual(await readSessionTitle(file), { title: '付け直し', customTitle: '付け直し' });
+  });
+
+  it('ファイルが無ければ null', async () => {
+    assert.equal(await readSessionTitle(join(tmpdir(), 'cb-nope-title.jsonl')), null);
+  });
+});
+
 describe('readSessionSummary', () => {
+  it('先頭 40 行の外に書かれた ai-title をタイトルにする', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'cb-summary-'));
+    const file = join(dir, 's.jsonl');
+    const filler = Array.from({ length: 45 }, (_, i) => ({ type: 'progress', i }));
+    await writeFile(
+      file,
+      jsonl([userRecord('最初の指示'), ...filler, { type: 'ai-title', aiTitle: '自動のタイトル' }]),
+    );
+    assert.equal((await readSessionSummary(file)).title, '自動のタイトル');
+  });
+
   it('combines head and tail of a real file', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'cb-summary-'));
     const file = join(dir, 's.jsonl');
