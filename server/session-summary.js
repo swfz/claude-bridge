@@ -9,7 +9,7 @@ import {
   extractContextUsage,
   extractTextContent,
 } from './jsonl-utils.js';
-import { readSessionArtifacts, readSessionCustomTitle } from './session-artifacts.js';
+import { readSessionArtifacts, readSessionTitles } from './session-artifacts.js';
 
 // カードに出す「どんなセッションか」の情報を JSONL から取り出す。
 // 全文は読まず、先頭数十行（タイトル・冒頭の依頼）と末尾数十KB（直近のやりとり）だけ見る。
@@ -289,11 +289,11 @@ export async function readSessionSummary(filePath) {
   // Artifact の publish は JSONL のどこにでもあるので head/tail では拾えない。
   // 全文を毎回読まないよう、session-artifacts.js が差分（前回オフセット以降）だけ読む。
   // `/rename` のタイトルも同じ差分走査で拾う（2 つ目の呼び出しはキャッシュ返し）
-  const [headLines, tailLines, artifacts, customTitle] = await Promise.all([
+  const [headLines, tailLines, artifacts, titles] = await Promise.all([
     readFirstLines(filePath, HEAD_LINES),
     readLastLines(filePath, fileStat.size),
     readSessionArtifacts(filePath, fileStat),
-    readSessionCustomTitle(filePath, fileStat),
+    readSessionTitles(filePath, fileStat),
   ]);
   const head = summarizeHead(headLines);
   const tail = summarizeTail(tailLines);
@@ -303,13 +303,46 @@ export async function readSessionSummary(filePath) {
     ...tail,
     artifacts,
     lastUserMessage: tail.lastUserMessage === head.firstUserMessage ? '' : tail.lastUserMessage,
-    // ai-title は最初の指示から作られて以後変わらないので、人が `/rename` で付け直した名前を優先する
-    title: snippetText(customTitle).slice(0, TITLE_MAX) || head.title || tail.lastUserMessage.slice(0, TITLE_MAX),
+    title: titleOf(titles, head.title) || tail.lastUserMessage.slice(0, TITLE_MAX),
   };
 
   if (cache.size >= CACHE_MAX) cache.clear();
   cache.set(filePath, { mtimeMs: fileStat.mtimeMs, summary });
   return summary;
+}
+
+// タイトルの優先度: `/rename` → ai-title → 先頭の指示（headTitle）。
+// ai-title は最初の指示から作られて以後変わらないので、人が `/rename` で付け直した名前を優先する。
+// ai-title は先頭 40 行の境目に書かれることが多いので、head ではなく全文の差分走査で拾ったものを使う
+function titleOf({ customTitle, aiTitle }, headTitle) {
+  return snippetText(customTitle).slice(0, TITLE_MAX) || snippetText(aiTitle).slice(0, TITLE_MAX) || headTitle;
+}
+
+// filePath -> { mtimeMs, size, value }。タブ名の定期更新用（サマリより軽く、末尾は読まない）
+const titleCache = new Map();
+
+// タブ名に使うタイトル。`customTitle` は `/rename` で付けた名前（無ければ ''）。
+// 読めなければ null（タブ名を変えない）
+export async function readSessionTitle(filePath) {
+  let fileStat;
+  try {
+    fileStat = await stat(filePath);
+  } catch {
+    return null;
+  }
+  const hit = titleCache.get(filePath);
+  if (hit && hit.mtimeMs === fileStat.mtimeMs && hit.size === fileStat.size) return hit.value;
+  const [headLines, titles] = await Promise.all([
+    readFirstLines(filePath, HEAD_LINES),
+    readSessionTitles(filePath, fileStat),
+  ]);
+  const value = {
+    title: titleOf(titles, summarizeHead(headLines).title),
+    customTitle: snippetText(titles.customTitle).slice(0, TITLE_MAX),
+  };
+  if (titleCache.size >= CACHE_MAX) titleCache.clear();
+  titleCache.set(filePath, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, value });
+  return value;
 }
 
 // cwd + sessionId から JSONL のパスを解決してサマリを読む

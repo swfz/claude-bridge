@@ -18,7 +18,8 @@ import {
 } from './claude-sessions.js';
 import { JsonlWatcher } from './jsonl-watcher.js';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
-import { readSessionSummary } from './session-summary.js';
+import { nextTabName } from './tab-title.js';
+import { readSessionSummary, readSessionTitle } from './session-summary.js';
 import { readSessionTurns } from './session-turns.js';
 import {
   buildNewSessionArgs,
@@ -573,11 +574,15 @@ function sendTo(ws, payload) {
 
 // tmux ペインをブリッジのタブとして開く。attach_tmux_pane（既存ペインへの接続）と
 // resume_in_tmux（新しい window で resume 起動）の共通処理。
-function attachTmuxPaneAsSession(ws, { paneId, name, cwd, target, claudePid, claudeSessionId, status, waitingFor }) {
+function attachTmuxPaneAsSession(
+  ws,
+  { paneId, name, cwd, target, claudePid, claudeSessionId, status, waitingFor, userNamed },
+) {
   dropPending(claudeSessionId);
   const { session, resolved } = openTmuxTab({
     paneId,
     name,
+    userNamed,
     cwd,
     target,
     claudePid,
@@ -603,7 +608,7 @@ function attachTmuxPaneAsSession(ws, { paneId, name, cwd, target, claudePid, cla
 // resume_in_tmux と同じく window ができた時点でタブを開いて「起動中」を見せる。
 // sessionId は --session-id で先に決めるので、JSONL の監視先は起動前から分かる。
 // -w のときだけ claude が worktree へ移るので、ステータスファイルに移り先が出たら監視を張り直す
-async function startNewSessionInTmux(ws, { name, cwd, worktree, worktreeName, model, prompt }) {
+async function startNewSessionInTmux(ws, { name, userNamed, cwd, worktree, worktreeName, model, prompt }) {
   const claudeSessionId = randomUUID();
   let tab = null;
   let promptFile = null;
@@ -618,6 +623,7 @@ async function startNewSessionInTmux(ws, { name, cwd, worktree, worktreeName, mo
         tab = attachTmuxPaneAsSession(ws, {
           paneId: pane.paneId,
           name: name || pane.windowName,
+          userNamed,
           cwd,
           target: pane.target,
           claudePid: null,
@@ -659,11 +665,12 @@ async function startNewSessionInTmux(ws, { name, cwd, worktree, worktreeName, mo
 
 // tmux タブを作って JSONL 監視を始めるところまで（ws には何も送らない）。
 // 起動時の復元と一括再開はこれだけを使う（session_opened でアクティブタブを奪わないため）
-function openTmuxTab({ id, paneId, name, cwd, target, claudePid, claudeSessionId, status, waitingFor }) {
+function openTmuxTab({ id, paneId, name, userNamed, cwd, target, claudePid, claudeSessionId, status, waitingFor }) {
   const session = tmuxSessionManager.attachPane({
     id,
     paneId,
     name: name || `tmux: ${target}`,
+    userNamed,
     cwd,
     target,
     claudePid,
@@ -688,10 +695,11 @@ function openTmuxTab({ id, paneId, name, cwd, target, claudePid, claudeSessionId
 }
 
 // 閲覧タブを作って JSONL 監視を始めるところまで（open_readonly_session と復元で共用）
-function openReadonlyTab({ id, name, cwd, claudeSessionId, projectDir }) {
+function openReadonlyTab({ id, name, userNamed, cwd, claudeSessionId, projectDir }) {
   const session = readonlySessionManager.create({
     id,
     name: name || `閲覧: ${(claudeSessionId || '').slice(0, 8)}`,
+    userNamed,
     cwd,
     claudeSessionId,
     projectDir,
@@ -719,6 +727,7 @@ function attachLivePane(tab, pane) {
     id: tab.id,
     paneId: pane.paneId,
     name: tab.name || `tmux: ${pane.target}`,
+    userNamed: tab.userNamed,
     cwd: pane.cwd || tab.cwd,
     target: pane.target,
     claudePid: pane.claudePid,
@@ -836,6 +845,7 @@ async function resumePendingTabs(ids) {
               id: entry.tab.id,
               paneId: pane.paneId,
               name: entry.tab.name || pane.windowName,
+              userNamed: entry.tab.userNamed,
               cwd,
               target: pane.target,
               claudePid: null,
@@ -1002,6 +1012,51 @@ const statusInterval = setInterval(async () => {
 }, STATUS_INTERVAL);
 wss.on('close', () => clearInterval(statusInterval));
 
+// 新規作成ダイアログで人が名前を入れたか。ダイアログは空欄でもディレクトリ名で埋めて送るので、
+// クライアントの nameFromUser も合わせて見る（server/tab-title.js）
+function hasName(name) {
+  return typeof name === 'string' && name.trim() !== '';
+}
+
+// タブ名を JSONL の最新のタイトルに合わせる（開いた直後はタイトルが無く `tmux: …` や最初の指示のままのため）。
+// 決め方は server/tab-title.js（`/rename` 優先・人が付けた名前は残す）。
+// readSessionTitle は mtime で覚えていて、全文は前回の続きから読むだけなので定期的に呼んでも重くない
+const TAB_TITLE_INTERVAL = 10_000;
+let refreshingTabTitles = false;
+async function refreshTabTitles() {
+  if (refreshingTabTitles) return;
+  refreshingTabTitles = true;
+  try {
+    const sessions = [
+      ...sessionManager.activeSessions(),
+      ...tmuxSessionManager.activeSessions(),
+      ...readonlySessionManager.activeSessions(),
+    ];
+    let ptyChanged = false;
+    let changed = false;
+    for (const session of sessions) {
+      const meta = jsonlWatcher.getSessionMeta(session.id);
+      if (!meta) continue;
+      const titles = await readSessionTitle(
+        join(CLAUDE_PROJECTS_DIR, meta.projectDir, `${meta.claudeSessionId}.jsonl`),
+      );
+      const name = nextTabName(session, titles);
+      if (!name || name === session.name) continue;
+      session.name = name;
+      changed = true;
+      if (sessionManager.getSession(session.id) === session) ptyChanged = true;
+    }
+    if (ptyChanged) sessionManager.persist();
+    if (changed) broadcastSessionList();
+  } catch (e) {
+    console.error('tab titles: refresh failed:', e.message);
+  } finally {
+    refreshingTabTitles = false;
+  }
+}
+const tabTitleInterval = setInterval(refreshTabTitles, TAB_TITLE_INTERVAL);
+wss.on('close', () => clearInterval(tabTitleInterval));
+
 // Claude のレート制限（5時間/7日ウィンドウの使用率）。bridge-statusline-tee.js が
 // 横流ししたファイルを読むだけ（外部通信なし）なのでローカルファイル読みとして短い間隔で回す。
 const RATE_LIMITS_INTERVAL = 15_000;
@@ -1091,6 +1146,7 @@ wss.on('connection', (ws) => {
         if (msg.launch === 'tmux') {
           await startNewSessionInTmux(ws, {
             name: msg.name,
+            userNamed: msg.nameFromUser === true && hasName(msg.name),
             cwd: sessionCwd,
             worktree,
             worktreeName: msg.worktreeName,
@@ -1101,6 +1157,7 @@ wss.on('connection', (ws) => {
         }
         const session = sessionManager.createSessionWithArgs({
           name: msg.name || 'New Session',
+          userNamed: msg.nameFromUser === true && hasName(msg.name),
           cwd: sessionCwd,
           args: ptyArgs(args, prompt),
         });

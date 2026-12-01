@@ -126,6 +126,34 @@ describe('open-tabs: tabsFromSessions', () => {
   });
 });
 
+describe('open-tabs: 人が付けた名前（userNamed）', () => {
+  it('タブと再開待ちのタブ情報に残し、true のときだけ書く', () => {
+    const tabs = tabsFromSessions([
+      { id: 't1', type: 'tmux', alive: true, name: '調査', userNamed: true, claudeSessionId: SID_A },
+      { id: 't2', type: 'tmux', alive: true, name: 'tmux: x', claudeSessionId: SID_B },
+    ]);
+    assert.equal(tabs[0].userNamed, true);
+    assert.equal('userNamed' in tabs[1], false);
+
+    const out = sanitizeOpenTabs({
+      pending: [
+        { claudeSessionId: SID_C, tab: { id: 'ok-1', name: 'n', userNamed: true } },
+        { claudeSessionId: SID_A, tab: { id: 'ok-2', name: 'm', userNamed: 'yes' } },
+      ],
+    });
+    assert.deepEqual(out.pending[0].tab, { id: 'ok-1', name: 'n', userNamed: true });
+    assert.deepEqual(out.pending[1].tab, { id: 'ok-2', name: 'm' });
+  });
+
+  it('再開待ちを経由しても引き継ぐ', () => {
+    const tab = { type: 'tmux', id: 'tab-a', name: '調査', userNamed: true, cwd: '/home/u/a', claudeSessionId: SID_A };
+    const plan = planRestore({ tabs: [tab] }, [], []);
+    assert.equal(plan.pending[0].tab.userNamed, true);
+    const split = splitPending(plan.pending, [livePane(SID_A)], []);
+    assert.equal(split.attach[0].tab.userNamed, true);
+  });
+});
+
 describe('open-tabs: updatePaneSnapshot', () => {
   it('生きているペインを記録し、window 番号を target から取る', () => {
     const next = updatePaneSnapshot(

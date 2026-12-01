@@ -436,10 +436,12 @@ export function resolveTmuxJsonlTarget({ claudeSessionId, cwd }) {
 
 // tmux ペインをラップするセッションクラス
 export class TmuxSession {
-  constructor({ id, name, cwd, paneId, target, claudePid, status, waitingFor }) {
+  constructor({ id, name, cwd, paneId, target, claudePid, status, waitingFor, userNamed }) {
     validatePaneId(paneId);
     this.id = id;
     this.name = name;
+    // 人が付けた名前か（タブ名の定期更新で上書きしない。server/tab-title.js）
+    this.userNamed = Boolean(userNamed);
     this.cwd = cwd;
     this.paneId = paneId;
     this.target = target;
@@ -511,6 +513,7 @@ export class TmuxSession {
       status: this.status,
       waitingFor: this.waitingFor,
       createdAt: this.createdAt,
+      ...(this.userNamed ? { userNamed: true } : {}),
       alive: true,
       type: 'tmux',
     };
@@ -523,7 +526,7 @@ export class TmuxSessionManager {
   }
 
   // id は再起動後の復元（open-tabs.js）で前回のブリッジ ID を引き継ぐときだけ渡す
-  attachPane({ id: requestedId, paneId, name, cwd, target, claudePid, status, waitingFor }) {
+  attachPane({ id: requestedId, paneId, name, cwd, target, claudePid, status, waitingFor, userNamed }) {
     const id = requestedId && !this.sessions.has(requestedId) ? requestedId : randomUUID().slice(0, 8);
     const session = new TmuxSession({
       id,
@@ -534,6 +537,7 @@ export class TmuxSessionManager {
       claudePid,
       status,
       waitingFor,
+      userNamed,
     });
     this.sessions.set(id, session);
     return session;

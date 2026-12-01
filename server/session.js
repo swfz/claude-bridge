@@ -15,9 +15,11 @@ const ENTER_DELAY_MS = 120;
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class Session {
-  constructor({ id, name, cwd, args = [] }) {
+  constructor({ id, name, cwd, args = [], userNamed }) {
     this.id = id;
     this.name = name;
+    // 人が付けた名前か（タブ名の定期更新で上書きしない。server/tab-title.js）
+    this.userNamed = Boolean(userNamed);
     this.cwd = cwd;
     this.args = args;
     this.createdAt = new Date().toISOString();
@@ -155,6 +157,7 @@ export class Session {
       name: this.name,
       cwd: this.cwd,
       createdAt: this.createdAt,
+      ...(this.userNamed ? { userNamed: true } : {}),
       alive: this._process !== null,
       status: this.status,
       waitingFor: this.waitingFor,
@@ -173,9 +176,9 @@ export class SessionManager {
     }));
   }
 
-  createSession({ name, cwd }) {
+  createSession({ name, cwd, userNamed }) {
     const id = randomUUID().slice(0, 8);
-    const session = new Session({ id, name, cwd });
+    const session = new Session({ id, name, cwd, userNamed });
     session.start();
     this.sessions.set(id, session);
     this.pastSessions = this.pastSessions.filter((p) => p.id !== id);
@@ -183,9 +186,9 @@ export class SessionManager {
     return session;
   }
 
-  createSessionWithArgs({ name, cwd, args }) {
+  createSessionWithArgs({ name, cwd, args, userNamed }) {
     const id = randomUUID().slice(0, 8);
-    const session = new Session({ id, name, cwd, args });
+    const session = new Session({ id, name, cwd, args, userNamed });
     session.start();
     this.sessions.set(id, session);
     this.pastSessions = this.pastSessions.filter((p) => p.id !== id);
@@ -211,7 +214,7 @@ export class SessionManager {
     const past = this.pastSessions.find((p) => p.id === pastSessionId);
     if (!past) return null;
     this.pastSessions = this.pastSessions.filter((p) => p.id !== pastSessionId);
-    return this.createSession({ name: past.name, cwd: past.cwd });
+    return this.createSession({ name: past.name, cwd: past.cwd, userNamed: past.userNamed });
   }
 
   removePastSession(pastSessionId) {
@@ -222,6 +225,11 @@ export class SessionManager {
   listSessions() {
     const active = Array.from(this.sessions.values()).map((s) => s.toJSON());
     return [...active, ...this.pastSessions];
+  }
+
+  // タブ名を変えたあと、再起動後に表示する sessions.json にも反映する
+  persist() {
+    this._persist();
   }
 
   // 生きているセッションの実体（画面読み取り等に使う）
@@ -256,9 +264,11 @@ export class SessionManager {
 // 動いているセッションの会話を閲覧し、レビュー・inbox 経由の送信をするための入れ物。
 // PTY を持たないので write は no-op（送信は inbox 経由）。
 export class ReadonlySession {
-  constructor({ id, name, cwd, claudeSessionId, projectDir }) {
+  constructor({ id, name, cwd, claudeSessionId, projectDir, userNamed }) {
     this.id = id;
     this.name = name;
+    // 人が付けた名前か（タブ名の定期更新で上書きしない。server/tab-title.js）
+    this.userNamed = Boolean(userNamed);
     this.cwd = cwd;
     this.claudeSessionId = claudeSessionId;
     this.projectDir = projectDir;
@@ -284,6 +294,7 @@ export class ReadonlySession {
       claudeSessionId: this.claudeSessionId,
       projectDir: this.projectDir,
       createdAt: this.createdAt,
+      ...(this.userNamed ? { userNamed: true } : {}),
       alive: true,
       type: 'readonly',
     };
@@ -296,7 +307,7 @@ export class ReadonlySessionManager {
   }
 
   // id は再起動後の復元（open-tabs.js）で前回のブリッジ ID を引き継ぐときだけ渡す
-  create({ id: requestedId, name, cwd, claudeSessionId, projectDir }) {
+  create({ id: requestedId, name, cwd, claudeSessionId, projectDir, userNamed }) {
     const id = requestedId && !this.sessions.has(requestedId) ? requestedId : randomUUID().slice(0, 8);
     const session = new ReadonlySession({
       id,
@@ -304,6 +315,7 @@ export class ReadonlySessionManager {
       cwd,
       claudeSessionId,
       projectDir,
+      userNamed,
     });
     this.sessions.set(id, session);
     return session;
@@ -319,5 +331,10 @@ export class ReadonlySessionManager {
 
   listSessions() {
     return Array.from(this.sessions.values()).map((s) => s.toJSON());
+  }
+
+  // 開いている閲覧タブの実体（タブ名の定期更新に使う）
+  activeSessions() {
+    return Array.from(this.sessions.values());
   }
 }
