@@ -37,6 +37,21 @@ export default function ReviewDraftPanel({ items, incomingAnchor, readonly, onSa
     [onSave],
   );
 
+  // App はセッションごとに key を変えて作り直す。キー操作（Alt+Shift+J 等）でタブを移ると
+  // 入力欄の blur が来ないまま外れるので、外れる時点の下書きを元のセッションへ保存しておく。
+  // key が変わったインスタンスは新しい props で描き直されずに外れるので、ref の onSave は元のセッションのもの
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+  const draftForUnmount = useRef(null);
+  useEffect(
+    () => () => {
+      if (touched.current && draftForUnmount.current) {
+        onSaveRef.current(draftForUnmount.current.filter((it) => (it.text || '').trim()));
+      }
+    },
+    [],
+  );
+
   const updateItem = (id, text) => {
     touched.current = true;
     setDraft((prev) => prev.map((it) => (it.id === id ? { ...it, text } : it)));
@@ -57,7 +72,9 @@ export default function ReviewDraftPanel({ items, incomingAnchor, readonly, onSa
   // 同じメッセージを続けて選べるよう、更新の合図は nonce で受ける。
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const lastAnchorNonce = useRef(null);
+  draftForUnmount.current = draft;
+  // マウント時点で届いている合図は前のセッションで選んだもの（タブ切替で作り直される）なので取り込まない
+  const lastAnchorNonce = useRef(incomingAnchor?.nonce ?? null);
   useEffect(() => {
     if (!incomingAnchor?.nonce || incomingAnchor.nonce === lastAnchorNonce.current) return;
     lastAnchorNonce.current = incomingAnchor.nonce;
