@@ -6,6 +6,7 @@ import { join } from 'path';
 import {
   readSessionArtifacts,
   readSessionCustomTitle,
+  readSessionTitles,
   clearSessionArtifactsCache,
 } from '../server/session-artifacts.js';
 
@@ -279,6 +280,35 @@ describe('readSessionCustomTitle', () => {
     await writeFile(file, fillerBlock(3));
     assert.equal(await readSessionCustomTitle(file), '');
     assert.equal(await readSessionCustomTitle(join(tmpdir(), 'cb-nope-title.jsonl')), '');
+  });
+});
+
+describe('readSessionTitles', () => {
+  beforeEach(() => clearSessionArtifactsCache());
+
+  it('先頭から離れた ai-title も拾い、空白だけのものは無視して最後のものを返す', async () => {
+    const file = await tmpFile();
+    await writeFile(
+      file,
+      fillerBlock(50) +
+        line({ type: 'ai-title', aiTitle: '最初のタイトル' }) +
+        line({ type: 'ai-title', aiTitle: '  新しいタイトル  ' }) +
+        line({ type: 'ai-title', aiTitle: '   ' }) +
+        line({ type: 'custom-title', customTitle: '名前' }),
+    );
+    assert.deepEqual(await readSessionTitles(file), { customTitle: '名前', aiTitle: '新しいタイトル' });
+  });
+
+  it('追記で後から書かれた ai-title も拾う', async () => {
+    const file = await tmpFile();
+    await writeFile(file, fillerBlock(3));
+    assert.deepEqual(await readSessionTitles(file), { customTitle: '', aiTitle: '' });
+    await appendFile(file, line({ type: 'ai-title', aiTitle: '後から' }));
+    assert.equal((await readSessionTitles(file)).aiTitle, '後から');
+  });
+
+  it('ファイルが無いときは空', async () => {
+    assert.deepEqual(await readSessionTitles(join(tmpdir(), 'cb-nope-titles.jsonl')), { customTitle: '', aiTitle: '' });
   });
 });
 

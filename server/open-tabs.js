@@ -47,7 +47,13 @@ function sanitizeTab(e) {
     cwd,
     projectDir: projectDirOf(e, cwd),
     claudeSessionId: e.claudeSessionId,
+    ...userNamedOf(e),
   };
+}
+
+// 人が付けた名前か（タブ名の定期更新で上書きしない）。付いているときだけ書く
+function userNamedOf(e) {
+  return e?.userNamed === true ? { userNamed: true } : {};
 }
 
 function sanitizeLocation(e) {
@@ -75,7 +81,7 @@ function sanitizePending(e) {
   const cwd = str(e.cwd);
   const tab =
     e.tab && typeof e.tab === 'object'
-      ? { id: ID_RE.test(e.tab.id || '') ? e.tab.id : null, name: str(e.tab.name, 300) }
+      ? { id: ID_RE.test(e.tab.id || '') ? e.tab.id : null, name: str(e.tab.name, 300), ...userNamedOf(e.tab) }
       : null;
   return {
     claudeSessionId: e.claudeSessionId,
@@ -128,6 +134,7 @@ export function tabsFromSessions(sessions) {
         cwd: s.cwd,
         projectDir: s.projectDir,
         claudeSessionId: s.claudeSessionId,
+        userNamed: s.userNamed,
       })),
     sanitizeTab,
   );
@@ -250,7 +257,7 @@ export function planRestore({ tabs = [], panes = [], pending = [] }, livePanes =
     else if (runningIds.has(sid)) addReadonly(tab);
     else {
       const c = candidate(sid);
-      c.tab = c.tab || { id: tab.id, name: tab.name };
+      c.tab = c.tab || { id: tab.id, name: tab.name, ...userNamedOf(tab) };
       merge(c, tab);
     }
   };
@@ -262,7 +269,7 @@ export function planRestore({ tabs = [], panes = [], pending = [] }, livePanes =
   // 前回の再開待ちも毎回見直す（手で resume 済みなら、タブだったものは繋ぐだけにする）
   for (const p of pending) {
     if (p.tab) {
-      placeTmuxTab({ type: 'tmux', id: p.tab.id, name: p.tab.name, ...pick(p) });
+      placeTmuxTab({ type: 'tmux', id: p.tab.id, name: p.tab.name, ...userNamedOf(p.tab), ...pick(p) });
       if (candidates.has(p.claudeSessionId)) merge(candidates.get(p.claudeSessionId), p);
     } else if (!isLive(p.claudeSessionId)) {
       merge(candidate(p.claudeSessionId), p);
@@ -291,7 +298,7 @@ export function splitPending(pending, livePanes = [], running = []) {
   const out = { attach: [], readonly: [], skip: [], resume: [] };
   for (const p of pending) {
     const pane = liveBySid.get(p.claudeSessionId);
-    const tab = p.tab ? { type: 'tmux', id: p.tab.id, name: p.tab.name, ...pick(p) } : null;
+    const tab = p.tab ? { type: 'tmux', id: p.tab.id, name: p.tab.name, ...userNamedOf(p.tab), ...pick(p) } : null;
     if (pane) {
       if (tab) out.attach.push({ tab, pane });
       else out.skip.push(p);

@@ -23,14 +23,26 @@
   color: var(--text-primary);
 }
 
+/* ボタンは全部「アイコン＋短い文字」。枠の太さは全ボタン共通（透明の枠）なので hover で大きさが変わらない */
 .restorable-banner button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12px;
+  line-height: 18px;
   padding: 3px 10px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: none;
   color: var(--text-secondary);
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.restorable-icon {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
 }
 
 .restorable-banner button:hover:not(:disabled) {
@@ -43,49 +55,88 @@
   cursor: default;
 }
 
-/* 主アクションは中立の枠で他のボタンと区別するだけ（ピンクで塗らない） */
-.restorable-banner button.restorable-resume {
+.restorable-chevron {
+  transition: transform 0.15s;
+}
+
+.restorable-toggle.open .restorable-chevron {
+  transform: rotate(180deg);
+}
+
+/* 再開＝主の操作。Claude に送る操作ではないのでピンクにせず、中立の枠と本文色の文字＋再生アイコンで示す */
+.restorable-banner .restorable-resume,
+.restorable-banner .restorable-item-resume {
   border-color: var(--border);
   color: var(--text-primary);
 }
 
-.restorable-banner .restorable-dismiss:hover:not(:disabled) {
+/* 破棄＝破壊的操作。枠なしの薄い文字＋ゴミ箱アイコンで、hover のときだけ赤 */
+.restorable-banner .restorable-dismiss:hover:not(:disabled),
+.restorable-banner .restorable-item-dismiss:hover:not(:disabled) {
   color: var(--danger);
 }
 
+.restorable-spin {
+  animation: restorable-spin 1s linear infinite;
+}
+
+@keyframes restorable-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 一覧は 1 行 1 セッション。行は罫線で区切り、全行同じ列（名前 / tmux の場所・プロジェクト / 操作）で揃える */
 .restorable-list {
   list-style: none;
   margin: 8px 0 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  border-top: 1px solid var(--border);
 }
 
 .restorable-item {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 34px;
+  padding: 3px 4px 3px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.restorable-item:last-child {
+  border-bottom: none;
+}
+
+.restorable-item:hover {
+  background: var(--bg-surface);
+}
+
+.restorable-name-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  gap: 6px;
   min-width: 0;
 }
 
 .restorable-name {
+  min-width: 0;
   color: var(--text-primary);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 40%;
 }
 
 /* 「タブだった」は全件ではない例外の印。色付きピルにせず薄い小さな文字で */
 .restorable-badge {
+  flex-shrink: 0;
   font-size: 10px;
   color: var(--text-secondary);
 }
 
 .restorable-meta {
-  flex: 1;
   min-width: 0;
   color: var(--text-secondary);
   overflow: hidden;
@@ -93,11 +144,50 @@
   white-space: nowrap;
 }
 
+.restorable-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .restorable-banner .restorable-item-action {
-  padding: 1px 8px;
+  padding: 2px 8px;
   font-size: 11px;
 }
 
+/* 行の hover で下地が --bg-surface になるので、ボタンの hover は枠で示す（下地が同色で見えなくなるため） */
+.restorable-item:hover .restorable-item-action:hover:not(:disabled) {
+  border-color: var(--text-secondary);
+}
+
 .restorable-hidden {
+  display: block;
   color: var(--text-secondary);
+}
+
+.restorable-hidden:hover {
+  background: none;
+}
+
+/* 狭い画面ではメタを名前の下に回し、操作は右端に残す */
+@media (max-width: 640px) {
+  .restorable-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name actions'
+      'meta actions';
+    row-gap: 2px;
+  }
+
+  .restorable-name-cell {
+    grid-area: name;
+  }
+
+  .restorable-meta {
+    grid-area: meta;
+  }
+
+  .restorable-actions {
+    grid-area: actions;
+  }
 }

@@ -151,7 +151,8 @@ export default function NewSessionDialog({
   initialValues,
 }) {
   const [tab, setTab] = useState('new'); // "new" | "resume" | "tmux"
-  const [name, setName] = useState(initialValues?.name || '');
+  // 起動に失敗して開き直したとき、ディレクトリ名で埋めた自動の名前は欄に戻さない
+  const [name, setName] = useState(initialValues?.nameFromUser === false ? '' : initialValues?.name || '');
   const [cwd, setCwd] = useState(initialValues?.cwd || '');
   const [filter, setFilter] = useState('');
   const [worktree, setWorktree] = useState(!!initialValues?.worktree);
@@ -193,6 +194,8 @@ export default function NewSessionDialog({
     const dir = expandHome(cwd.trim(), home);
     onCreate({
       name: name.trim() || defaultSessionName(cwd),
+      // 名前を人が入れたか（空ならディレクトリ名で埋めるが、それはタブ名の定期更新で上書きしてよい自動の名前）
+      nameFromUser: Boolean(name.trim()),
       cwd: dir || undefined,
       launch,
       worktree,
