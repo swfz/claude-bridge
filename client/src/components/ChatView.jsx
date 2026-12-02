@@ -1141,6 +1141,14 @@ export default function ChatView({
     return () => link.classList.remove('msg-pick-file');
   }, [pick.active, pick.target, pickFileIndex, messageElOf, expandCmd]);
 
+  // セッション（タブ）を切り替えたら、前のセッションで選んでいた番号・行・全文表示の指示を捨てる。
+  // ChatView はタブをまたいで同じインスタンスなので、残すと別セッションのメッセージを指してしまう
+  const pickClear = pick.clear;
+  useEffect(() => {
+    pickClear();
+    setExpandCmd(null);
+  }, [sessionId, pickClear]);
+
   // ピックを抜けたらファイル選択位置を戻す
   useEffect(() => {
     if (!pick.active) setPickFileIndex(0);

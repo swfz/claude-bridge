@@ -1,0 +1,99 @@
+import { test, expect } from '@playwright/test';
+
+// キーボードで選んだレビュー対象（メッセージピック・Review パネルの下書き）が、
+// タブを切り替えた先のセッションに持ち越されないこと。WebSocket を差し替えて 2 セッションを手で返す
+const ROOT = process.cwd();
+const sessionOf = (n) => ({
+  id: `e2e-pick-tab-${n}`,
+  type: 'readonly',
+  claudeSessionId: `e2e-pick-claude-${n}`,
+  projectDir: 'e2e-pick',
+  name: `e2e pick ${n}`,
+  cwd: ROOT,
+  alive: true,
+});
+const A = sessionOf('a');
+const B = sessionOf('b');
+
+async function setup(page) {
+  let socket;
+  const saves = [];
+  await page.routeWebSocket('**/ws', (ws) => {
+    socket = ws;
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(raw);
+      if (msg.type === 'load_session_history') {
+        const tag = msg.sessionId === A.id ? 'A' : 'B';
+        ws.send(
+          JSON.stringify({
+            type: 'session_history',
+            bridgeSessionId: msg.sessionId,
+            messages: [
+              { role: 'human', uuid: `${tag}-u1`, content: `${tag} の指示`, timestamp: '2026-12-01T01:00:00Z' },
+              {
+                role: 'assistant',
+                uuid: `${tag}-a1`,
+                content: `${tag} の応答 1 行目\n\n${tag} の応答 2 行目`,
+                timestamp: '2026-12-01T01:00:05Z',
+              },
+            ],
+          }),
+        );
+      }
+      if (msg.type === 'save_review') saves.push(msg);
+      if (msg.type === 'get_review') {
+        ws.send(JSON.stringify({ type: 'review_update', sessionId: msg.sessionId, items: [] }));
+      }
+    });
+  });
+  await page.goto('/');
+  await expect.poll(() => !!socket).toBe(true);
+  socket.send(JSON.stringify({ type: 'session_list', sessions: [A, B] }));
+  return { socket, saves };
+}
+
+const openTab = async (page, s) => {
+  await page.locator('.tab-name', { hasText: s.name }).first().click();
+  await expect(page.locator('.chat-message.assistant', { hasText: `${s === A ? 'A' : 'B'} の応答` })).toBeVisible();
+};
+
+test('メッセージピック中にタブを切り替えるとピックを解く', async ({ page }) => {
+  await setup(page);
+  await openTab(page, A);
+  await page.locator('.input-textarea').focus();
+  await page.keyboard.press('Alt+r');
+  await page.keyboard.press('1');
+  await page.keyboard.press('.');
+  await page.keyboard.press('2');
+  await expect(page.locator('.msg-pick-hud[data-mode="line"]')).toBeVisible();
+
+  await page.keyboard.press('Alt+Shift+j');
+  await expect(page.locator('.chat-message.assistant', { hasText: 'B の応答' })).toBeVisible();
+  await expect(page.locator('.msg-pick-hud')).toHaveCount(0);
+  await expect(page.locator('.msg-pick-target')).toHaveCount(0);
+  await expect(page.locator('.msg-line-mode')).toHaveCount(0);
+});
+
+test('Review パネルの下書きはタブを切り替えても別セッションに持ち越さない', async ({ page }) => {
+  const { saves } = await setup(page);
+  await openTab(page, A);
+  await page.locator('.panel-tab', { hasText: 'Review' }).click();
+  await expect(page.locator('.review-draft-panel')).toBeVisible();
+
+  // A のメッセージを選んで指摘を書く（blur させずにキーでタブを移る）
+  await page.locator('.input-textarea').focus();
+  await page.keyboard.press('Alt+r');
+  await page.keyboard.press('1');
+  await page.keyboard.press('Enter');
+  const panel = page.locator('.review-draft-panel');
+  await expect(panel.locator('.review-draft-item-quote')).toContainText('A の応答');
+  await page.keyboard.type('A への指摘');
+
+  await page.keyboard.press('Alt+Shift+j');
+  await expect(page.locator('.chat-message.assistant', { hasText: 'B の応答' })).toBeVisible();
+  await expect(panel.locator('.review-draft-item-quote')).toHaveCount(0);
+  await expect(panel.locator('textarea').first()).toHaveValue('');
+  // 書いた指摘は元のセッション（A）へ保存され、B には保存しない
+  await expect.poll(() => saves.filter((s) => s.sessionId === A.id).at(-1)?.items?.[0]?.text).toBe('A への指摘');
+  expect(saves.some((s) => s.sessionId === B.id && s.items.length > 0)).toBe(false);
+});
