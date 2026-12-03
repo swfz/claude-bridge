@@ -2233,6 +2233,7 @@ export default function App() {
 
               {showReviewPanel && chatPanelsVisible && (
                 <ReviewDraftPanel
+                  key={activeSessionId}
                   items={reviewItems}
                   incomingAnchor={incomingAnchor}
                   readonly={isReadonly}
