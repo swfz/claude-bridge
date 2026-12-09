@@ -775,3 +775,46 @@ describe('parseChoicePrompt: permission の detail', () => {
     assert.equal(p.detail, '');
   });
 });
+
+// v2.1.340 の AskUserQuestion: ☐ のタブ行の代わりに `Ask · 見出し`、質問文は `│` ガター付き
+const ASK_HEADER_GUTTER = `
+● Skill(commit)
+
+  Ran 2 shell commands
+
+${RULE}
+  Ask · commit範囲
+
+  │ 作業ツリーに未コミットの変更が残っています。今回の
+  │ 移行はその一部に依存しています。どこまで commit しますか？
+  ❯ 1. 全部を機能ごとに分割 (Recommended)
+       機能単位で commit する
+    2. 今回の分だけ
+       移行だけを commit する
+    3. Type something else
+
+  ↑/↓ to navigate · Enter to select · Esc to cancel
+`;
+
+describe('parseChoicePrompt: Ask · 見出し＋│ ガターの質問（v2.1.340）', () => {
+  it('ガターを剥がして質問文を取り、question として扱う', () => {
+    const p = parseChoicePrompt(ASK_HEADER_GUTTER);
+    assert.equal(p.kind, 'question');
+    assert.equal(
+      p.question,
+      '作業ツリーに未コミットの変更が残っています。今回の\n移行はその一部に依存しています。どこまで commit しますか？',
+    );
+    assert.deepEqual(
+      p.tabs.items.map((t) => t.label),
+      ['commit範囲'],
+    );
+    assert.equal(p.options.length, 3);
+    assert.equal(p.options[0].description, '機能単位で commit する');
+    assert.equal(p.options[2].freeText, true);
+  });
+
+  it('Ask 見出しが無ければ │ の行は従来どおり質問に含めない', () => {
+    const p = parseChoicePrompt(ASK_HEADER_GUTTER.replace('  Ask · commit範囲\n', ''));
+    assert.equal(p.question, '');
+  });
+});
