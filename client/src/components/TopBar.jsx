@@ -1,5 +1,6 @@
 import { TbBell, TbBellOff, TbEye, TbEyeOff, TbMoon, TbSun } from 'react-icons/tb';
 import { parseCwd } from '../utils/cwdLabel.js';
+import DriftNotice from './DriftNotice.jsx';
 import SessionIdCopy from './SessionIdCopy.jsx';
 import UsageMeter from './UsageMeter.jsx';
 import './TopBar.css';
@@ -40,7 +41,7 @@ function CurrentSession({ session }) {
 
 // アプリのトップバー。要素を性質ごとにまとめて並べる:
 // 左＝接続状態のドット・ブランド名・今のセッション / 中央＝表示の切り替え・パネルのタブ /
-// 右＝使用量・モード（共有・通知）・テーマ切り替え。
+// 右＝形式のずれの通知・使用量・モード（共有・通知）・テーマ切り替え。
 // panels は [{key, label, icon, active, onClick, count, title}]（App 側で出し分ける）
 export default function TopBar({
   connected,
@@ -58,6 +59,8 @@ export default function TopBar({
   onToggleNotify,
   appTheme,
   onToggleTheme,
+  formatDrift = [],
+  onDismissFormatDrift,
 }) {
   return (
     <>
@@ -114,6 +117,7 @@ export default function TopBar({
         </div>
 
         <div className="topbar-right">
+          <DriftNotice entries={formatDrift} shareMode={shareMode} onDismiss={onDismissFormatDrift} />
           <UsageMeter contextUsage={contextUsage} rateLimits={rateLimits} />
           <div className="topbar-modes">
             <button

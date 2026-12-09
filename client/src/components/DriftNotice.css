@@ -1,0 +1,201 @@
+/* 件数が無いときも同じ幅を確保し、出し入れで右隣（使用量メーター等）を動かさない */
+.drift-notice {
+  position: relative;
+  width: 40px;
+  height: 28px;
+  flex: 0 0 auto;
+}
+
+.drift-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  border: 0.5px solid transparent;
+  border-radius: 8px;
+  color: var(--warning);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.drift-trigger:hover,
+.drift-trigger.open {
+  background: var(--bg-surface);
+}
+
+.drift-trigger.open {
+  border-color: var(--border);
+}
+
+.drift-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drift-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 50;
+  width: 380px;
+  max-height: min(480px, 70vh);
+  overflow-y: auto;
+  padding: 10px 12px;
+  background: var(--bg-secondary);
+  border: 0.5px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drift-popover-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.drift-popover-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.drift-popover-sub {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.drift-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.drift-item {
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.drift-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.drift-item-label {
+  font-weight: 600;
+  color: var(--warning);
+}
+
+.drift-item-meta {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.drift-item-dismiss {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.drift-item:hover .drift-item-dismiss,
+.drift-item:focus-within .drift-item-dismiss {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .drift-item-dismiss {
+    opacity: 1;
+  }
+}
+
+.drift-item-dismiss:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.drift-item-message {
+  line-height: 1.5;
+}
+
+.drift-item-session {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.drift-path {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-family: 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.drift-path:hover {
+  color: var(--text-primary);
+}
+
+.drift-path svg {
+  flex: 0 0 auto;
+}
+
+.drift-path-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drift-popover-foot {
+  display: flex;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.drift-dismiss-all {
+  padding: 3px 8px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.drift-dismiss-all:hover {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
