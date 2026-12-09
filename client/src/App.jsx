@@ -78,6 +78,7 @@ const SUBAGENT_POLL_INTERVAL = 5000;
 const SHELL_POLL_INTERVAL = 3000;
 // 一覧が空のときに毎レンダー新しい [] を渡すと子の memo 比較が外れるので共有の空配列を使う
 const EMPTY_TASKS = [];
+const EMPTY_DRIFT = [];
 
 // ポーリングで届いた一覧が前回と同じ内容なら、state の参照を変えずに返す。
 // 参照が変わると App が再描画され、ChatView の memo 化されたメッセージまで作り直されてチラつく。
@@ -265,6 +266,7 @@ export default function App() {
   const [pipDiff, setPipDiff] = useState(null);
   // Claude のレート制限（5h/7d ウィンドウの使用率）。サーバーが 3 分間隔で配ってくる
   const [rateLimits, setRateLimits] = useState(null);
+  const [formatDrift, setFormatDrift] = useState(EMPTY_DRIFT);
 
   // ピン/レビューの保存・取得キー。claudeSessionId を優先し（再オープン/resume/閲覧
   // をまたいで同じ Claude セッションを参照するため）、無ければブリッジ ID。
@@ -651,6 +653,18 @@ export default function App() {
   useEffect(() => {
     return on('rate_limits', (msg) => setRateLimits({ usage: msg.usage, fetchedAt: msg.fetchedAt }));
   }, [on]);
+
+  // Claude Code の画面・状態が想定とずれた記録（server/format-drift.js）。内容が同じなら参照を保つ
+  useEffect(() => {
+    return on('format_drift', (msg) => {
+      const next = Array.isArray(msg.entries) ? msg.entries : [];
+      setFormatDrift((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    });
+  }, [on]);
+  const handleDismissFormatDrift = useCallback(
+    (id) => send(id ? { type: 'dismiss_format_drift', id } : { type: 'dismiss_format_drift' }),
+    [send],
+  );
 
   // ホーム表示中と、閲覧タブを見ている間だけポーリングする（裏では取りに行かない）。
   // 閲覧タブでは「tmux ペインで起動中か」を送信欄の注意書きに使う
@@ -2038,6 +2052,8 @@ export default function App() {
           onToggleNotify={handleToggleNotify}
           appTheme={appTheme}
           onToggleTheme={handleToggleTheme}
+          formatDrift={formatDrift}
+          onDismissFormatDrift={handleDismissFormatDrift}
         />
 
         <div className="app-body">

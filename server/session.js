@@ -244,7 +244,11 @@ export class SessionManager {
     for (const s of this.sessions.values()) {
       const pid = s.claudePid;
       if (pid == null) continue;
-      const { status, waitingFor } = await readStatusByPid(pid);
+      const { status, waitingFor, version } = await readStatusByPid(pid);
+      // 形式のずれの判定用に、ステータスファイルの生の値を持つ（status はブリッジが 'starting' 等を入れる）
+      s.rawStatus = { status, waitingFor };
+      // バージョンは表示に使わないので changed には数えない（形式のずれの記録用）
+      if (version) s.claudeVersion = version;
       if (status !== s.status || waitingFor !== s.waitingFor) {
         s.status = status;
         s.waitingFor = waitingFor;

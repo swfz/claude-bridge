@@ -173,6 +173,23 @@ describe('TmuxSessionManager', () => {
 
       assert.equal(changed, false);
       assert.equal(session.claudePid, null);
+      // ステータスファイルを読んでいないので、形式のずれの判定用の生の値も持たない
+      assert.equal(session.rawStatus, undefined);
+    });
+
+    it('ステータスファイルの生の値とバージョンを、ブリッジが入れた status とは別に持つ', async () => {
+      const session = manager.attachPane({
+        paneId: '%6',
+        name: 's1',
+        cwd: '/a',
+        target: '0:1.1',
+        claudePid: 10,
+        status: 'starting',
+      });
+      const readStatus = async () => ({ status: 'idle', waitingFor: null, version: '2.1.340' });
+      await manager.refreshStatuses({ resolvePids: async () => new Map(), readStatus });
+      assert.deepEqual(session.rawStatus, { status: 'idle', waitingFor: null });
+      assert.equal(session.claudeVersion, '2.1.340');
     });
   });
 

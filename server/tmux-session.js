@@ -6,6 +6,7 @@ import { findLiveSessionsByPaneIds, mapPaneIdsToPids, readLivePids } from './run
 import { cwdToProjectDir } from './jsonl-utils.js';
 import { assertValidChoiceKeys, sanitizeChoiceText, CHOICE_KEY_DELAY_MS } from './choice-keys.js';
 import { isVimEditorEnabled, isVimNormalMode } from './vim-mode.js';
+import { checkVimInsert } from './format-drift.js';
 
 const execAsync = promisify(exec);
 
@@ -83,11 +84,30 @@ export async function sendKeysToPane(paneId, text) {
   }
 }
 
+// 形式のずれ（format-drift.js）を受け取る先。index.js が記録係につなぐ
+let tmuxDriftHandler = null;
+export function setTmuxDriftHandler(fn) {
+  tmuxDriftHandler = fn;
+}
+
 // vim モードの入力欄が NORMAL のままなら `i` で INSERT に戻す（送った本文がコマンドとして食われるため）。
 // 判定できない・失敗したときは何もしない（本文の送信は止めない）
 const INSERT_MODE_DELAY_MS = 80;
+// `i` の後に -- INSERT -- が見えなかったとき、描き直しの遅れでないことを確かめるために待つ時間
+const INSERT_RECHECK_MS = 300;
 
-export async function ensureInsertMode(paneId, { vimEnabled = isVimEditorEnabled } = {}) {
+// `i` を送った後に -- INSERT -- が出たかを確かめ、出ていなければ onDrift に知らせる
+// （TUI の vim 表示が変わって判定がずれた目印。format-drift.js の vim_insert）
+async function verifyInsertMode(paneId, onDrift) {
+  let screen = await capturePane(paneId);
+  if (!checkVimInsert(screen)) return;
+  await delay(INSERT_RECHECK_MS);
+  screen = await capturePane(paneId);
+  const drift = checkVimInsert(screen);
+  if (drift) onDrift(drift, screen);
+}
+
+export async function ensureInsertMode(paneId, { vimEnabled = isVimEditorEnabled, onDrift = null } = {}) {
   validatePaneId(paneId);
   try {
     if (!(await vimEnabled())) return false;
@@ -96,6 +116,11 @@ export async function ensureInsertMode(paneId, { vimEnabled = isVimEditorEnabled
     await execAsync(`tmux send-keys -t ${paneId} -l i`);
     await delay(INSERT_MODE_DELAY_MS);
     console.log(`tmux ${paneId}: vim NORMAL モードだったので INSERT に戻しました`);
+    if (onDrift) {
+      await verifyInsertMode(paneId, onDrift).catch((e) =>
+        console.error(`Failed to verify vim INSERT mode of pane ${paneId}:`, e.message),
+      );
+    }
     return true;
   } catch (e) {
     console.error(`Failed to check vim mode of pane ${paneId}:`, e.message);
@@ -457,7 +482,11 @@ export class TmuxSession {
     // 選択肢プロンプト待ちの間は入力欄が出ていないので vim の判定はしない
     const waiting = Boolean(this.waitingFor);
     this.writeChain = (this.writeChain || Promise.resolve())
-      .then(() => (waiting ? null : ensureInsertMode(this.paneId)))
+      .then(() =>
+        waiting
+          ? null
+          : ensureInsertMode(this.paneId, { onDrift: (drift, screen) => tmuxDriftHandler?.(this, drift, screen) }),
+      )
       .then(() => sendKeysToPane(this.paneId, text));
     return this.writeChain;
   }
@@ -582,7 +611,11 @@ export class TmuxSessionManager {
 
     for (const s of this.sessions.values()) {
       if (s.claudePid == null) continue;
-      const { status, waitingFor } = await readStatus(s.claudePid);
+      const { status, waitingFor, version } = await readStatus(s.claudePid);
+      // 形式のずれの判定用に、ステータスファイルの生の値を持つ（status はブリッジが 'starting' 等を入れる）
+      s.rawStatus = { status, waitingFor };
+      // バージョンは表示に使わないので changed には数えない（形式のずれの記録用）
+      if (version) s.claudeVersion = version;
       if (status !== s.status || waitingFor !== s.waitingFor) {
         s.status = status;
         s.waitingFor = waitingFor;

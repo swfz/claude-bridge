@@ -35,6 +35,7 @@ const {
   escapeForShell,
   validateSessionName,
   ensureInsertMode,
+  setTmuxDriftHandler,
   TmuxSession,
 } = await import('../server/tmux-session.js');
 
@@ -180,6 +181,47 @@ describe('ensureInsertMode', () => {
   it('swallows capture failures', async () => {
     execError = new Error('pane not found');
     assert.equal(await ensureInsertMode('%0', { vimEnabled: async () => true }), false);
+  });
+
+  it('`i` の後に -- INSERT -- が出なければ、待って読み直してから onDrift に知らせる', async () => {
+    execCalls._mockStdout = NORMAL_SCREEN;
+    const drifts = [];
+    const changed = await ensureInsertMode('%0', {
+      vimEnabled: async () => true,
+      onDrift: (drift, screen) => drifts.push({ drift, screen }),
+    });
+    assert.equal(changed, true);
+    assert.equal(drifts.length, 1);
+    assert.equal(drifts[0].drift.check, 'vim_insert');
+    assert.equal(drifts[0].screen, NORMAL_SCREEN);
+    assert.deepEqual(
+      [...execCalls],
+      [
+        'tmux capture-pane -t %0 -p',
+        'tmux send-keys -t %0 -l i',
+        'tmux capture-pane -t %0 -p',
+        'tmux capture-pane -t %0 -p',
+      ],
+    );
+  });
+
+  it('読み直しで -- INSERT -- が見えれば onDrift を呼ばない', async () => {
+    const drifts = [];
+    execCalls._mockStdout = NORMAL_SCREEN;
+    const origPush = execCalls.push.bind(execCalls);
+    execCalls.push = (cmd) => {
+      const n = origPush(cmd);
+      // `i` を送ったら以降の capture は INSERT の画面を返す
+      if (cmd.includes('send-keys') && cmd.endsWith('-l i')) execCalls._mockStdout = INSERT_SCREEN;
+      return n;
+    };
+    try {
+      await ensureInsertMode('%0', { vimEnabled: async () => true, onDrift: (d) => drifts.push(d) });
+    } finally {
+      execCalls.push = origPush;
+    }
+    assert.equal(drifts.length, 0);
+    assert.equal(execCalls.filter((c) => c.includes('capture-pane')).length, 2);
   });
 });
 
@@ -454,16 +496,46 @@ describe('TmuxSession: tmux に流す操作', () => {
   it('write は選択肢待ちでなければ vim の NORMAL を INSERT に戻してから本文と Enter を送る', async () => {
     vimEnabled = true;
     execCalls._mockStdout = NORMAL_SCREEN;
-    await make().write('hi\r');
+    const origPush = execCalls.push.bind(execCalls);
+    execCalls.push = (cmd) => {
+      const n = origPush(cmd);
+      if (cmd.endsWith('-l i')) execCalls._mockStdout = INSERT_SCREEN;
+      return n;
+    };
+    try {
+      await make().write('hi\r');
+    } finally {
+      execCalls.push = origPush;
+    }
     assert.deepEqual(
       [...execCalls],
       [
         'tmux capture-pane -t %4 -p',
         'tmux send-keys -t %4 -l i',
+        'tmux capture-pane -t %4 -p',
         "tmux send-keys -t %4 -l 'hi'",
         'tmux send-keys -t %4 Enter',
       ],
     );
+  });
+
+  it('write で `i` の後も INSERT にならなければ、ずれの受け取り先にセッションと画面を渡す', async () => {
+    vimEnabled = true;
+    execCalls._mockStdout = NORMAL_SCREEN;
+    const got = [];
+    setTmuxDriftHandler((session, drift, screen) => got.push({ session, drift, screen }));
+    try {
+      const s = make();
+      await s.write('hi\r');
+      assert.equal(got.length, 1);
+      assert.equal(got[0].session, s);
+      assert.equal(got[0].drift.check, 'vim_insert');
+      assert.equal(got[0].screen, NORMAL_SCREEN);
+    } finally {
+      setTmuxDriftHandler(null);
+    }
+    // 本文はずれがあっても送る
+    assert.equal(execCalls[execCalls.length - 1], 'tmux send-keys -t %4 Enter');
   });
 
   it('続けて呼んだ write は順番どおりに送る', async () => {

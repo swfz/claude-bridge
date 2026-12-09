@@ -115,12 +115,17 @@ export async function enrichPanesWithSessionMeta(panes) {
 // claudePid から最新の status / waitingFor を読む（タブの status 常時更新用）
 // waitingFor は選択肢待ちの検知に使う（"input needed" = AskUserQuestion 等、
 // "permission prompt" = ツール許可）。status が waiting でなければ null。
+// version は Claude Code のバージョン（"2.1.340"）。形式のずれ（format-drift.js）の記録に添える。
 export async function readStatusByPid(claudePid) {
-  if (claudePid == null) return { status: null, waitingFor: null };
+  if (claudePid == null) return { status: null, waitingFor: null, version: null };
   try {
     const o = JSON.parse(await readFile(join(SESSIONS_DIR, `${claudePid}.json`), 'utf8'));
-    return { status: o.status ?? null, waitingFor: o.waitingFor ?? null };
+    return {
+      status: o.status ?? null,
+      waitingFor: o.waitingFor ?? null,
+      version: typeof o.version === 'string' ? o.version : null,
+    };
   } catch {
-    return { status: null, waitingFor: null };
+    return { status: null, waitingFor: null, version: null };
   }
 }
