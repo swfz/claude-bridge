@@ -441,6 +441,7 @@ export default function App() {
           truncated: !!msg.truncated,
           status: msg.status,
           exitCode: msg.exitCode ?? prev.exitCode,
+          killed: !!msg.killed,
         };
       });
     });
@@ -872,6 +873,7 @@ export default function App() {
       label: task.label || task.preview || task.taskId,
       status: task.status,
       exitCode: task.exitCode,
+      killed: !!task.killed,
       text: '',
       truncated: false,
     });
@@ -2323,6 +2325,7 @@ export default function App() {
             label={shellDrawer.label}
             status={shellDrawer.status}
             exitCode={shellDrawer.exitCode}
+            killed={shellDrawer.killed}
             text={shellDrawer.text}
             truncated={shellDrawer.truncated}
             onRequestOutput={handleRequestShellOutput}
