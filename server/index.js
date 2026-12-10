@@ -2131,6 +2131,7 @@ wss.on('connection', (ws) => {
             taskId: output.taskId,
             status: output.status,
             exitCode: output.exitCode,
+            killed: output.killed,
             text: output.text,
             truncated: output.truncated,
             size: output.size,

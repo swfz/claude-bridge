@@ -16,7 +16,7 @@ function shellLabel(task) {
 }
 
 function shellTitle(task) {
-  const state = task.status === 'running' ? '実行中' : `終了 (code ${task.exitCode ?? '?'})`;
+  const state = task.status === 'running' ? '実行中' : task.killed ? '停止' : `終了 (code ${task.exitCode ?? '?'})`;
   return `bash — ${state}${task.background ? '（バックグラウンド）' : ''} · ${task.taskId}`;
 }
 
@@ -54,8 +54,9 @@ export default function TaskStrip({ tasks, shellTasks, onOpenTask, onOpenShellTa
 
   const renderShell = (task) => {
     const running = task.status === 'running';
-    // 終了コードが 0 以外なら失敗として区別する（exitCode 不明は成功扱いにしない）
-    const failed = !running && task.exitCode !== 0;
+    // 終了コードが 0 以外なら失敗として区別する（exitCode 不明は成功扱いにしない）。
+    // 止めたもの（[killed]）は失敗ではないので終了と同じ見た目にする（状態は title で示す）
+    const failed = !running && !task.killed && task.exitCode !== 0;
     return (
       <button
         key={`shell-${task.taskId}`}

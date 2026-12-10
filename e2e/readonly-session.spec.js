@@ -61,6 +61,17 @@ test('行をクリックすると readonly セッションが開き、会話が�
   await shellDrawer.locator('.shell-drawer-close').click();
   await expect(shellDrawer).toHaveCount(0);
 
+  // TaskStop 等で止めたもの（末尾が [killed]）は実行中にせず、失敗の赤でもなく「停止」として出す
+  const killedChip = taskStrip.locator('.task-chip-done', { hasText: 'GET /preview.html 200' });
+  await expect(killedChip).toHaveCount(1);
+  await expect(killedChip).toHaveAttribute('title', /停止/);
+  await expect(taskStrip.locator('.task-chip-running', { hasText: 'GET /preview.html 200' })).toHaveCount(0);
+  await killedChip.click();
+  await expect(shellDrawer.locator('.shell-badge-status')).toHaveText('停止');
+  await expect(shellDrawer.locator('.shell-output-text')).not.toContainText('[killed]');
+  await shellDrawer.locator('.shell-drawer-close').click();
+  await expect(shellDrawer).toHaveCount(0);
+
   // /diff は Claude に送らず、ブリッジの差分ドロワーを開く（補完の先頭にも出る）
   const humanCount = await page.locator('.chat-message.human').count();
   const input = page.locator('.input-textarea');
