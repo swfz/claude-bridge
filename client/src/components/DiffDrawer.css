@@ -212,6 +212,10 @@
   /* 1 行に保つ（折り返すとヘッダの高さが変わり、範囲・取り直す・送信が上下に動く）。溢れた分は切る */
   white-space: nowrap;
   overflow: hidden;
+  /* 読み込み中は中身（件数・ルート）が空になるので、高さを固定して空でも行を確保する（ヘッダが縮んで右側が動かないように） */
+  height: 17px;
+  line-height: 17px;
+  flex-shrink: 0;
 }
 
 .diff-drawer-root {
