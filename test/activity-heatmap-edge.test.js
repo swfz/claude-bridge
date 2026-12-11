@@ -1196,15 +1196,15 @@ describe('キャッシュの読み込みと走査', () => {
   it('版の違うキャッシュ・壊れたキャッシュは使わず読み直す', async () => {
     const size = Buffer.byteLength(jsonl([prompt('やって')]));
     const entry = (path) => ({ [path]: fakeEntry({ offset: size }) });
-    assert.equal((await withCache((path) => ({ version: 6, files: entry(path) }))).total.prompts, 1);
+    assert.equal((await withCache((path) => ({ version: 7, files: entry(path) }))).total.prompts, 1);
     assert.equal((await withCache((path) => ({ files: entry(path) }))).total.prompts, 1);
     assert.equal((await withCache('null')).total.prompts, 1);
     // 同じ版なら使う（読み直さない）
-    assert.equal((await withCache((path) => ({ version: 7, files: entry(path) }))).total.prompts, 50);
+    assert.equal((await withCache((path) => ({ version: 8, files: entry(path) }))).total.prompts, 50);
   });
 
   it('offset が数値でないエントリは先頭から読み直す', async () => {
-    const result = await withCache((path) => ({ version: 7, files: { [path]: fakeEntry({ offset: '0' }) } }));
+    const result = await withCache((path) => ({ version: 8, files: { [path]: fakeEntry({ offset: '0' }) } }));
     assert.equal(result.total.prompts, 1);
   });
 
@@ -1215,7 +1215,7 @@ describe('キャッシュの読み込みと走査', () => {
     const path = join(dir, '-home-me-a', 's1.jsonl');
     await writeFile(
       cacheFile,
-      JSON.stringify({ version: 7, files: { [path]: { offset: Buffer.byteLength(first), daily: {}, slots: {} } } }),
+      JSON.stringify({ version: 8, files: { [path]: { offset: Buffer.byteLength(first), daily: {}, slots: {} } } }),
     );
     await writeFile(path, first + jsonl([human(60)]));
     const { sessions } = await getActivityCalendar({ ...RANGE, dir, cacheFile });

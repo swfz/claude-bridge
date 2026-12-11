@@ -1376,3 +1376,118 @@ describe('warmActivityCache', () => {
     assert.equal(result.scannedFiles, 0);
   });
 });
+
+describe('/branch で複製された行（forkedFrom）', () => {
+  beforeEach(() => resetActivityHeatmapState());
+
+  // ローカルの 2026-10-21 正午を A の作業、2026-10-23 正午を分岐後の B の作業にする
+  const A_DAY = new Date(2026, 9, 21, 12, 0, 0, 0).getTime();
+  const B_DAY = new Date(2026, 9, 23, 12, 0, 0, 0).getTime();
+  const NOW = new Date(2026, 9, 25, 12, 0, 0, 0).getTime();
+  const iso = (base, seconds) => new Date(base + seconds * 1000).toISOString();
+  const human = (base, s, uuid) => ({
+    type: 'user',
+    uuid,
+    timestamp: iso(base, s),
+    message: { role: 'user', content: [{ type: 'text', text: 'やって' }] },
+  });
+  const answer = (base, s, requestId, content, tokens) => ({
+    type: 'assistant',
+    uuid: `${requestId}-${s}`,
+    timestamp: iso(base, s),
+    requestId,
+    message: { id: `msg-${requestId}`, role: 'assistant', content, usage: usage(tokens, tokens) },
+  });
+  const bashResult = (base, s, id) => ({
+    type: 'user',
+    uuid: `res-${id}`,
+    timestamp: iso(base, s),
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+    permissionDecision: { decision: 'accept', source: 'config' },
+  });
+  // A: 指示 → 応答（Bash 30 秒）→ 応答
+  const sessionA = [
+    human(A_DAY, 0, 'a-u1'),
+    answer(A_DAY, 10, 'ra1', [{ type: 'tool_use', id: 'ta', name: 'Bash', input: {} }], 100),
+    bashResult(A_DAY, 40, 'ta'),
+    answer(A_DAY, 50, 'ra2', [{ type: 'text', text: 'できた' }], 200),
+  ];
+  // B の分岐後の自分の行: 指示 → 応答（Read）→ 応答
+  const ownB = [
+    human(B_DAY, 0, 'b-u1'),
+    answer(B_DAY, 20, 'rb1', [{ type: 'tool_use', id: 'tb', name: 'Read', input: {} }], 1000),
+    bashResult(B_DAY, 25, 'tb'),
+    answer(B_DAY, 35, 'rb2', [{ type: 'text', text: 'はい' }], 2000),
+  ];
+  const forked = (records) =>
+    records.map((record) => ({ ...record, forkedFrom: { sessionId: 'session-a', messageUuid: record.uuid } }));
+
+  async function writeSessions(files) {
+    const { dir, cacheFile } = await makeEnv();
+    await mkdir(join(dir, '-home-me-a'), { recursive: true });
+    for (const [name, records] of Object.entries(files)) {
+      await writeFile(join(dir, '-home-me-a', `${name}.jsonl`), jsonl(records));
+    }
+    return { dir, cacheFile };
+  }
+
+  const pick = ({ prompts, replies, tokens, activeMs }) => ({ prompts, replies, tokens, activeMs });
+
+  it('does not count the copied lines in daily totals, tokens or busy time', async () => {
+    const branched = await writeSessions({
+      'session-a': sessionA,
+      'session-b': [{ type: 'session-owner' }, ...forked(sessionA), ...ownB, { type: 'cost-state' }],
+    });
+    const result = await getActivityHeatmap({ days: 30, now: NOW, ...branched });
+
+    resetActivityHeatmapState();
+    const separate = await writeSessions({ 'session-a': sessionA, 'session-b': ownB });
+    const expected = await getActivityHeatmap({ days: 30, now: NOW, ...separate });
+
+    assert.deepEqual(pick(result.total), pick(expected.total));
+    assert.equal(result.total.prompts, 2);
+    assert.equal(result.total.replies, 4);
+    assert.equal(result.total.tokens, 2 * (100 + 200 + 1000 + 2000));
+    assert.ok(result.total.activeMs > 0);
+    assert.deepEqual(
+      pick(findDay(result, dateKey(new Date(A_DAY)))),
+      pick(findDay(expected, dateKey(new Date(A_DAY)))),
+    );
+    assert.deepEqual(
+      pick(findDay(result, dateKey(new Date(B_DAY)))),
+      pick(findDay(expected, dateKey(new Date(B_DAY)))),
+    );
+  });
+
+  it('starts the first response of the branch from its own prompt', async () => {
+    // 分岐後の最初の応答の開始は B の指示（複製の最後の行ではない）。推論 20 秒 + Read 5 秒（生成後）+ 推論 10 秒
+    const env = await writeSessions({ 'session-b': [...forked(sessionA), ...ownB] });
+    const result = await getActivityHeatmap({ days: 30, now: NOW, ...env });
+    assert.equal(findDay(result, dateKey(new Date(A_DAY))).activeMs, 0);
+    assert.equal(findDay(result, dateKey(new Date(B_DAY))).activeMs, 35000);
+  });
+
+  it('treats the branch as active only after it was branched', async () => {
+    const env = await writeSessions({ 'session-a': sessionA, 'session-b': [...forked(sessionA), ...ownB] });
+    const aDay = dateKey(new Date(A_DAY));
+    const bDay = dateKey(new Date(B_DAY));
+    assert.deepEqual([...(await listActiveSessionIds({ from: aDay, to: aDay, ...env }))], ['session-a']);
+    assert.deepEqual([...(await listActiveSessionIds({ from: bDay, to: bDay, ...env }))], ['session-b']);
+  });
+
+  it('does not mark the copied prompts or slots of the branch in the calendar', async () => {
+    const env = await writeSessions({ 'session-a': sessionA, 'session-b': [...forked(sessionA), ...ownB] });
+    const calendar = await getActivityCalendar({ fromMs: A_DAY - 86400000, toMs: B_DAY + 86400000, ...env });
+    const b = calendar.sessions.find((s) => s.sessionId === 'session-b');
+    const a = calendar.sessions.find((s) => s.sessionId === 'session-a');
+    assert.deepEqual(
+      b.prompts.map(([minute]) => minute),
+      [Math.floor(B_DAY / 60000)],
+    );
+    assert.ok(b.slots.every(([index]) => index * SLOT_MS >= B_DAY - SLOT_MS));
+    assert.deepEqual(
+      a.prompts.map(([minute]) => minute),
+      [Math.floor(A_DAY / 60000)],
+    );
+  });
+});
