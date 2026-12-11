@@ -818,3 +818,35 @@ describe('parseChoicePrompt: Ask · 見出し＋│ ガターの質問（v2.1.34
     assert.equal(p.question, '');
   });
 });
+
+// v2.1.337 の複数質問: ☐ のタブ行はそのままで、質問文だけ `│` ガター付きで描かれる
+const TAB_LINE_GUTTER = `
+● 方針を決めます。 · summary
+${RULE}
+←  ☐ 対象  ☐ 表示方法  ✔ Submit  →
+
+│ どれを対象にしますか？（補足の説明）
+
+❯ 1. 全部
+     すべてを対象にする
+  2. 一部だけ
+     指定したものだけにする
+  3. Type something.
+${RULE}
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel
+`;
+
+describe('parseChoicePrompt: ☐ のタブ行＋│ ガターの質問（v2.1.337）', () => {
+  it('ガターを剥がして質問文を取る', () => {
+    const p = parseChoicePrompt(TAB_LINE_GUTTER);
+    assert.equal(p.kind, 'question');
+    assert.equal(p.question, 'どれを対象にしますか？（補足の説明）');
+    assert.deepEqual(
+      p.tabs.items.map((t) => t.label),
+      ['対象', '表示方法'],
+    );
+    assert.equal(p.options.length, 4);
+  });
+});
