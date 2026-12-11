@@ -27,6 +27,7 @@ import { collectArtifacts } from '../utils/artifacts.js';
 import { LEAF_BLOCKS, blockForLine, collectSourceBlocks } from '../utils/sourceBlocks.js';
 import { rehypeSourceLine } from '../utils/rehypeSourceLine.js';
 import FilePreview from './FilePreview.jsx';
+import SessionIdCopy from './SessionIdCopy.jsx';
 import CodeBlock from './CodeBlock.jsx';
 import ArtifactStrip from './ArtifactStrip.jsx';
 import { humanSenderLabel } from '../utils/messageSender.js';
@@ -42,6 +43,7 @@ import {
   TbChevronRight,
   TbFile,
   TbFilePlus,
+  TbGitFork,
   TbGripHorizontal,
   TbHistory,
   TbLink,
@@ -672,6 +674,31 @@ export const ChatMessage = memo(function ChatMessage({
         <span className="thinking-message-text">
           <span className="recap-label">recap</span>
           {message.content}
+        </span>
+        <span className="chat-time">{new Date(message.timestamp).toLocaleTimeString('ja-JP')}</span>
+      </div>
+    );
+  }
+
+  // `/branch` で会話を分岐した印。以降はこのタブが分岐先の会話を映す（元の会話は元の JSONL に残る）。
+  // ブラウザから元へ戻る手段は無い（/resume はモーダル）ので、戻り方は title に回す
+  if (message.role === 'branch') {
+    const from = message.fromSessionId;
+    return (
+      <div
+        className={`chat-message thinking branch ${isHistory ? 'history' : ''}`}
+        data-message-uuid={message.uuid || undefined}
+        title={
+          from
+            ? `ここで会話を分岐した。元の会話には端末で claude -r ${from} を実行すると戻れる`
+            : 'ここで会話を分岐した'
+        }
+      >
+        <TbGitFork className="artifact-message-icon" aria-hidden="true" />
+        <span className="thinking-message-text">
+          <span className="recap-label">分岐</span>
+          {from ? '元のセッション' : '新しいセッションで続ける'}
+          {from && <SessionIdCopy id={from} className="branch-from-id" />}
         </span>
         <span className="chat-time">{new Date(message.timestamp).toLocaleTimeString('ja-JP')}</span>
       </div>

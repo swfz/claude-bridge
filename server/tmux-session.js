@@ -611,7 +611,9 @@ export class TmuxSessionManager {
 
     for (const s of this.sessions.values()) {
       if (s.claudePid == null) continue;
-      const { status, waitingFor, version } = await readStatus(s.claudePid);
+      const { status, waitingFor, version, sessionId } = await readStatus(s.claudePid);
+      // 今そのプロセスが書いている会話の ID（/branch・/clear で変わる）。読めなかった回は前の値を保つ
+      if (sessionId) s.statusSessionId = sessionId;
       // 形式のずれの判定用に、ステータスファイルの生の値を持つ（status はブリッジが 'starting' 等を入れる）
       s.rawStatus = { status, waitingFor };
       // バージョンは表示に使わないので changed には数えない（形式のずれの記録用）

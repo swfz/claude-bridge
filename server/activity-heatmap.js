@@ -25,7 +25,8 @@ import { turnPrompt } from './session-turns.js';
 // 6: 10 分枠に AI 稼働時間・自動ツール・許可回数・縮める対象のツールの列を追加し、再開用の状態（busy・costStates・lastConvMs）を持つ。
 //    上げないと main の v5 キャッシュ（slots が 4 列）がそのまま受け入れられ、再走査されず過去の稼働が 0 のままになる
 // 7: 自動コンパクトの要約（isCompactSummary）を指示（prompts）・発言数から外す
-const CACHE_VERSION = 7;
+// 8: /branch で元のセッションから複製された行（forkedFrom）を数えない（元のセッションと二重に数えていた）
+const CACHE_VERSION = 8;
 const MINUTE_MS = 60 * 1000;
 const CACHE_FILE = join(DATA_DIR, 'activity-heatmap.json');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -586,6 +587,11 @@ function accumulateLine(line, entry, dateKeyOf) {
   } catch {
     return;
   }
+  // /branch は新しいセッションの JSONL の先頭に、元のセッションの会話（uuid・timestamp・usage も同じ）を
+  // forkedFrom 付きで複製する。元のセッションの JSONL は残るので、複製は何にも数えない（発言・応答・トークン・
+  // ツール・稼働・指示の時刻・活動日）。稼働の状態（直前の時刻・進行中の応答）も進めないので、分岐後の最初の
+  // 応答の開始は分岐後の行だけで決まる（複製の最後の行を下限にしない）
+  if (record.forkedFrom) return;
   const type = record.type;
   if (type === 'cost-state') noteCostState(record, entry.costStates, entry.lastConvMs ?? null);
   if (type !== 'user' && type !== 'assistant') return;

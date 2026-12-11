@@ -478,6 +478,21 @@ describe('SessionManager', () => {
     assert.equal(s.status, 'busy');
   });
 
+  it('refreshStatuses はステータスファイルの sessionId を持ち、読めなかった回は前の値を保つ', async () => {
+    const m = new SessionManager(fakeStorage());
+    const s = m.createSession({ name: 'n', cwd: '/c' });
+    let sessionId = 'aaaa-1';
+    const readStatus = async () => ({ status: 'idle', waitingFor: null, sessionId });
+    await m.refreshStatuses({ readStatus });
+    assert.equal(s.statusSessionId, 'aaaa-1');
+    sessionId = 'bbbb-2';
+    await m.refreshStatuses({ readStatus });
+    assert.equal(s.statusSessionId, 'bbbb-2');
+    sessionId = null;
+    await m.refreshStatuses({ readStatus });
+    assert.equal(s.statusSessionId, 'bbbb-2');
+  });
+
   it('refreshStatuses は終了したセッション（pid なし）を飛ばす', async () => {
     const m = new SessionManager(fakeStorage());
     const s = m.createSession({ name: 'n', cwd: '/c' });

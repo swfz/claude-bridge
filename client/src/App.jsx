@@ -24,6 +24,14 @@ import {
   normalizeDiffScope,
 } from './utils/diffView.js';
 import { diffCommentStore } from './utils/diffComments.js';
+import {
+  carryGroupAssign,
+  carryMark,
+  detectSessionSwitches,
+  loadForkInherited,
+  pendingForkInheritances,
+  saveForkInherited,
+} from './utils/sessionSwitch.js';
 import { loadReviewed, migrateReviewed, saveReviewed } from './utils/diffReviewed.js';
 import RefDrawer from './components/RefDrawer.jsx';
 import NewSessionDialog from './components/NewSessionDialog.jsx';
@@ -183,6 +191,13 @@ export default function App() {
   starredRef.current = starredSessions;
   // 「画面共有中は見せない」印を付けた claudeSessionId（localStorage のみ）
   const [sensitiveSessions, setSensitiveSessions] = useState(loadSensitive);
+  // タブごとの前回の claudeSessionId（/branch・/clear で A→B に変わったことを知るため）
+  const claudeIdsRef = useRef(new Map());
+  // 分岐元の Star・センシティブ指定・グループの割り当てを引き継ぎ済みの分岐先（claudeSessionId）。一度だけ引き継ぐ
+  const forkInheritedRef = useRef(null);
+  if (forkInheritedRef.current === null) forkInheritedRef.current = loadForkInherited();
+  // サイドバーのグループ分け（localStorage の sidebarTabGroups）
+  const [tabGroupState, setTabGroupState] = useState(loadTabGroups);
   // 共有モード。ON の間だけセンシティブ指定を隠す（指定自体は残す）
   const [shareMode, setShareMode] = useState(loadShareMode);
   // タブ側は「隠すかどうか」の判定だけなので Set にして毎タブの includes を避ける
@@ -283,6 +298,40 @@ export default function App() {
     return on('session_list', (msg) => {
       setSessions(msg.sessions);
       sessionsRef.current = msg.sessions;
+      // /branch・/clear で claudeSessionId が A→B に変わったタブは、A に付けた Star・センシティブ指定を B にも付ける。
+      // タブの並び・グループの割り当ての A のキーは置き換えない（分岐元 A を別のタブとして開き直すときのために残す）。
+      // setSessions と同じバッチで更新する（effect にすると、共有モードで B が未指定のまま 1 フレーム描かれる）
+      const { next: claudeIds, switches } = detectSessionSwitches(claudeIdsRef.current, msg.sessions);
+      claudeIdsRef.current = claudeIds;
+      for (const { from, to } of switches) {
+        setSensitiveSessions((prev) => carryMark(prev, from, to));
+        setStarredSessions((prev) => carryMark(prev, from, to));
+        // 差分の未送信の指摘・確認済みも B へ移す（同じプロセスが同じ作業ツリーで続けるので、移さないと見えなくなる）
+        diffCommentStore.migrateSession(from, to);
+        const reviewed = loadReviewed();
+        const movedReviewed = migrateReviewed(reviewed, from, to);
+        if (movedReviewed !== reviewed) saveReviewed(movedReviewed);
+      }
+      // 分岐先（forkedFromSessionId を持つタブ）は分岐元の印とグループの割り当てを一度だけ引き継ぐ。
+      // 上の付け替えはブラウザを開いている間しか拾えないので、閉じていた間の分岐はこちらで拾う。
+      // 付け替えで既に引き継いだもの（/clear も含む）は済みにしておき、人が後から外した印を付け直さない
+      const done = forkInheritedRef.current;
+      const switchedTo = new Set(switches.map((sw) => sw.to));
+      const forks = pendingForkInheritances(msg.sessions, done).filter((f) => !switchedTo.has(f.to));
+      for (const { from, to } of forks) {
+        setSensitiveSessions((prev) => carryMark(prev, from, to));
+        setStarredSessions((prev) => carryMark(prev, from, to));
+      }
+      const inherits = [...switches, ...forks];
+      if (inherits.length > 0) {
+        setTabGroupState((prev) => {
+          const next = inherits.reduce((st, { from, to }) => carryGroupAssign(st, from, to), prev);
+          if (next !== prev) saveTabGroups(next);
+          return next;
+        });
+        for (const { to } of inherits) done.add(to);
+        saveForkInherited(done);
+      }
       // busy（か待ち）を観測したら先回り表示を消し、以後は status に任せる
       setPendingTurns((prev) => clearObservedPending(prev, msg.sessions));
       // busy -> 非busy に遷移した alive セッションを「未確認」に追加する（見ている最中のアクティブタブは除く）。
@@ -498,7 +547,13 @@ export default function App() {
       const isLinkRecord = msg.role === 'artifact' || msg.role === 'webfetch' || msg.role === 'toolresult';
       // thinking は Claude の途中経過（TUI で「· summary」付きで薄く出るもの）、hookerror はツールに紐づかないフックの失敗
       // recap は離席から戻ったときの要約（TUI の「※ recap」）
-      const isNote = msg.role === 'thinking' || msg.role === 'hookerror' || msg.role === 'task' || msg.role === 'recap';
+      // branch は /branch で会話を分岐した印（元のセッション ID 付き）
+      const isNote =
+        msg.role === 'thinking' ||
+        msg.role === 'hookerror' ||
+        msg.role === 'task' ||
+        msg.role === 'recap' ||
+        msg.role === 'branch';
       if (!(msg.role === 'assistant' || isNote || isLinkRecord || (isTmux && msg.role === 'human'))) return;
 
       const newMsg = {
@@ -526,6 +581,8 @@ export default function App() {
         injected: msg.injected,
         // 人が打っていない human の送り手（サブエージェントの報告・タスク通知など）。チャットの見出し用
         sender: msg.sender,
+        // 分岐元の claude の session ID（role: 'branch' のときだけ入る）
+        fromSessionId: msg.fromSessionId,
         timestamp: msg.timestamp || new Date().toISOString(),
       };
 
@@ -1089,6 +1146,8 @@ export default function App() {
         injected: m.injected,
         // 人が打っていない human の送り手（サブエージェントの報告・タスク通知など）。チャットの見出し用
         sender: m.sender,
+        // 分岐元の claude の session ID（role: 'branch' のときだけ入る）
+        fromSessionId: m.fromSessionId,
         timestamp: m.timestamp || new Date().toISOString(),
         // 境界がある: timestamp が境界以下 / 不在を履歴扱い、境界より新しければ通常表示
         // 境界がない: 従来通り全件履歴扱い（bridgeId 不明な resume 即時ロード等）
@@ -1481,8 +1540,8 @@ export default function App() {
   // サイドバーのタブの並び（D&D で入れ替えたもの。localStorage だけで持つ）
   const [tabOrder, setTabOrder] = useState(loadTabOrder);
   const flatOrderedSessions = useMemo(() => applyTabOrder(sessions, tabOrder), [sessions, tabOrder]);
-  // グループ分け（既定はプロジェクトで自動、D&D で手動の割り当てに上書き）。表示順＝グループ順に並べ直した列
-  const [tabGroupState, setTabGroupState] = useState(loadTabGroups);
+  // グループ分け（既定はプロジェクトで自動、D&D で手動の割り当てに上書き）。表示順＝グループ順に並べ直した列。
+  // state（tabGroupState）は session_list の受信で分岐先の割り当てを足すため、上の方で宣言している
   const updateTabGroups = useCallback((fn) => {
     setTabGroupState((prev) => {
       const next = fn(prev);

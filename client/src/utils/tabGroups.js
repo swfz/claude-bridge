@@ -69,7 +69,63 @@ export function buildTabGroups(sessions, state) {
     group.sessions.push(session);
   }
   const manual = (st.groups || []).map((g) => byKey.get(`g:${g.id}`));
-  return [...manual, ...autoOrder];
+  return [...manual, ...autoOrder].map(nestGroup);
+}
+
+// 分岐（`/branch`）の入れ子の深さの上限。これより深いものはこの段に揃える
+export const MAX_FORK_DEPTH = 2;
+
+// グループ内のタブを、分岐元（forkedFromSessionId）の直後に分岐先が来るよう並べ直し、深さを返す。
+// 親は「同じ列の中で今開いているタブ」から claudeSessionId で探すので、親のタブを閉じれば子は親の位置に
+// 繰り上がって普通のタブになり、孫は一段上がる。別のグループにいる親は見ない（入れ子にしない）。
+// 根（親が列に無いもの）の順と、同じ親を持つ子どうしの順は渡された順のまま。
+// 返り値は {sessions, depth: Map<ブリッジ id, 深さ>}（深さ 0 のタブは Map に入れない）
+export function nestForkedTabs(sessions) {
+  const list = sessions || [];
+  const byClaudeId = new Map();
+  for (const s of list) {
+    if (s?.claudeSessionId && !byClaudeId.has(s.claudeSessionId)) byClaudeId.set(s.claudeSessionId, s);
+  }
+  const parentOf = (s) => {
+    const p = s.forkedFromSessionId ? byClaudeId.get(s.forkedFromSessionId) : null;
+    return p && p !== s ? p : null;
+  };
+  const children = new Map();
+  const roots = [];
+  for (const s of list) {
+    const p = parentOf(s);
+    if (p) {
+      if (!children.has(p.id)) children.set(p.id, []);
+      children.get(p.id).push(s);
+    } else {
+      roots.push(s);
+    }
+  }
+  const out = [];
+  const depth = new Map();
+  const seen = new Set();
+  const visit = (s, level) => {
+    if (seen.has(s.id)) return;
+    seen.add(s.id);
+    out.push(s);
+    const d = Math.min(level, MAX_FORK_DEPTH);
+    if (d > 0) depth.set(s.id, d);
+    for (const c of children.get(s.id) || []) visit(c, level + 1);
+  };
+  roots.forEach((s) => visit(s, 0));
+  // 親子が輪になっている（通常は起きない）ものは根から辿れないので、渡された順のまま足す
+  for (const s of list) if (!seen.has(s.id)) visit(s, 0);
+  return { sessions: out, depth };
+}
+
+function nestGroup(group) {
+  const { sessions, depth } = nestForkedTabs(group.sessions);
+  return { ...group, sessions, forkDepth: depth };
+}
+
+// 分岐の入れ子の深さ（0 は入れ子でない）
+export function forkDepthOf(group, session) {
+  return group?.forkDepth?.get(session?.id) || 0;
 }
 
 // 表示順（グループ順に並べ直したタブ）。Alt+数字 などのタブ移動をサイドバーの見た目と揃えるため
@@ -190,7 +246,7 @@ export function representativeDirOf(group) {
 // （手動グループは空でも D&D の落とし先として出す）。グループ色の並び順もこれで決まる
 export function shownTabGroups(groups, isHidden = () => false) {
   return (groups || [])
-    .map((group) => ({ ...group, sessions: group.sessions.filter((s) => !isHidden(s)) }))
+    .map((group) => nestGroup({ ...group, sessions: group.sessions.filter((s) => !isHidden(s)) }))
     .filter((group) => group.manual || group.sessions.length > 0);
 }
 

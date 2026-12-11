@@ -126,6 +126,27 @@
   opacity: 0.4;
 }
 
+/* `/branch` の分岐先。分岐元の直下に一段字下げし、左に細いガイド線を引く。
+   字下げは幅だけを変え、行の高さ・他の行の位置は変えない */
+.tab.tab-fork-1 {
+  margin-left: 14px;
+}
+
+.tab.tab-fork-2 {
+  margin-left: 28px;
+}
+
+.tab.tab-fork::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: -8px;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+
 .tab.tab-drop-before {
   box-shadow: inset 0 2px 0 var(--accent);
 }

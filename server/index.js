@@ -4,7 +4,7 @@ import { WebSocketServer } from 'ws';
 import { existsSync, lstatSync, readdirSync } from 'fs';
 import { rm } from 'fs/promises';
 import { randomUUID } from 'crypto';
-import { extname, join, dirname, resolve } from 'path';
+import { basename, extname, join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { SessionManager, ReadonlySessionManager } from './session.js';
 import { resolveResumeCwd, isValidProjectDir } from './resume-cwd.js';
@@ -16,7 +16,8 @@ import {
   listRecentSessions,
   loadSessionHistory,
 } from './claude-sessions.js';
-import { JsonlWatcher } from './jsonl-watcher.js';
+import { JsonlWatcher, nextWatchedSessionId } from './jsonl-watcher.js';
+import { createForkParentCache, shouldOpenForkParent } from './fork-parent.js';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
 import { nextTabName } from './tab-title.js';
 import { readSessionSummary, readSessionTitle } from './session-summary.js';
@@ -442,6 +443,20 @@ function findSession(id) {
   return sessionManager.getSession(id) || tmuxSessionManager.getSession(id) || readonlySessionManager.getSession(id);
 }
 
+// `/branch` の分岐元（JSONL の先頭の forkedFrom）。サイドバーで分岐先を分岐元の直下に入れ子にするため
+const forkParents = createForkParentCache();
+
+// 監視中の JSONL の分岐元を非同期で読み、新しく分かったら session_list を配り直す
+// （allSessions は同期なので、ここでは待たない）
+function scheduleForkParentLookup(filePath) {
+  forkParents
+    .refresh(filePath)
+    .then((changed) => {
+      if (changed) broadcastSessionList();
+    })
+    .catch(() => {});
+}
+
 function allSessions() {
   const sessions = [
     ...sessionManager.listSessions(),
@@ -450,9 +465,19 @@ function allSessions() {
   ];
   // watcher が把握している JSONL から claudeSessionId / projectDir を付与する。
   // ブラウザ再読込後にクライアントが履歴を再取得できるようにするため。
+  // 分岐先なら分岐元の ID（forkedFromSessionId）も付ける
   return sessions.map((s) => {
     const meta = jsonlWatcher.getSessionMeta(s.id);
-    return meta ? { ...s, ...meta } : s;
+    const file = jsonlWatcher.getTargetFile(s.id);
+    let forkedFromSessionId = null;
+    if (file) {
+      forkedFromSessionId = forkParents.peek(file);
+      if (!forkedFromSessionId) scheduleForkParentLookup(file);
+    }
+    const withMeta = meta ? { ...s, ...meta } : s;
+    return forkedFromSessionId && forkedFromSessionId !== withMeta.claudeSessionId
+      ? { ...withMeta, forkedFromSessionId }
+      : withMeta;
   });
 }
 
@@ -721,6 +746,8 @@ function openReadonlyTab({ id, name, userNamed, cwd, claudeSessionId, projectDir
       cwd,
       resumeSessionId: claudeSessionId,
       attachExisting: true,
+      // JSONL の置き場が cwd から作ったものとずれる（worktree）ときのため、分かっている置き場を優先する
+      projectDir: isValidProjectDir(projectDir) ? projectDir : undefined,
       onMessage: (chatMsg) => broadcast(chatMsg),
     });
   } catch (e) {
@@ -1077,6 +1104,66 @@ async function pollChoicePrompts() {
   }
 }
 
+// `/branch` で分岐したら、分岐元（from）を閲覧タブで開き直す（同じプロセスはもう分岐先を動かしているので、
+// 分岐元を見る手段がタブから消えるため）。session_opened は送らずアクティブタブを奪わない。
+// 分岐先の親はここで分かっているので、読み直しを待たずにキャッシュへ入れて同じ配信で入れ子にする
+function openForkParentTab(bridgeId, forkedFromId, from) {
+  const file = jsonlWatcher.getTargetFile(bridgeId);
+  // 分岐先の親は複製行の forkedFrom そのもの。読み直しを待たずに入れておく（分岐元のタブが既にあっても入れ子にするため）
+  if (file && forkedFromId) forkParents.set(file, forkedFromId);
+  if (shouldOpenForkParent({ forkedFromId, previousId: from, sessions: allSessions() })) {
+    const child = findSession(bridgeId);
+    try {
+      openReadonlyTab({
+        // 分岐先のタブ名は分岐直前の会話のタイトルなので、分岐元にもそれを使う（以後は定期更新に任せる）
+        name: child?.name,
+        cwd: child?.cwd,
+        claudeSessionId: from,
+        // 分岐元は分岐先と同じ置き場にある（worktree で cwd から作るとずれるため、置き場をそのまま渡す）
+        projectDir: file ? basename(dirname(file)) : undefined,
+      });
+    } catch (e) {
+      console.error(`fork: 分岐元 ${from} を閲覧タブで開けませんでした:`, e.message);
+    }
+  }
+  broadcastSessionList();
+}
+
+// `/branch`・`/clear` は同じ claude プロセス（pid 不変）のまま会話の ID を新しいものへ切り替える。
+// ステータスファイルの sessionId（refreshStatuses が statusSessionId に持つ）と監視中の JSONL が
+// 食い違ったら、監視を新しい JSONL へ付け替える。対象は pid を持つ tmux / 内蔵 PTY のタブだけ
+// （閲覧タブは claude を持たない）。内蔵 PTY の Session は claudeSessionId を持たず sessions.json にも
+// 残さないので、getSessionMeta（watcher）が唯一の正になる。付け替えたら true
+function followSessionSwitches() {
+  let switched = false;
+  for (const session of [...sessionManager.activeSessions(), ...tmuxSessionManager.activeSessions()]) {
+    const current = jsonlWatcher.getSessionMeta(session.id)?.claudeSessionId || null;
+    const next = nextWatchedSessionId(current, session.statusSessionId);
+    if (!next) continue;
+    const bridgeId = session.id;
+    const from = current;
+    // 分岐（複製された元の会話が from のもの）なら、from のピンを分岐先へ写す（from は残す）。
+    // /clear の新しい会話には複製行が無いので呼ばれない
+    const onForked = (forkedFromId) => {
+      // 分岐元を閲覧タブで開き直す（開くかどうかの判定は shouldOpenForkParent。分岐元が from でなければ開かない）
+      openForkParentTab(bridgeId, forkedFromId, from);
+      if (forkedFromId !== from) return;
+      try {
+        const pins = storage.copyPinsForBranch(from, next);
+        if (pins) broadcast({ type: 'pins_update', sessionId: bridgeId, pins });
+      } catch (e) {
+        console.error('pins: copy for branch failed:', e.message);
+      }
+    };
+    if (!jsonlWatcher.switchSession(bridgeId, next, { onForked })) continue;
+    console.log(`session ${session.id}: claude の会話が ${current} から ${next} へ切り替わったので監視を付け替える`);
+    // 古い ID のペインのスナップショットを残すと、次の更新までに再起動したとき古い ID が再開待ちに入る
+    paneSnapshot = removePaneSnapshot(paneSnapshot, current);
+    switched = true;
+  }
+  return switched;
+}
+
 // セッションの busy/idle/waiting を定期的に最新化し、変化があればタブと選択肢カードへ反映
 const STATUS_INTERVAL = 4_000;
 const statusInterval = setInterval(async () => {
@@ -1084,7 +1171,8 @@ const statusInterval = setInterval(async () => {
     tmuxSessionManager.refreshStatuses(),
     sessionManager.refreshStatuses(),
   ]);
-  if (tmuxChanged || ptyChanged) broadcastSessionList();
+  const switched = followSessionSwitches();
+  if (tmuxChanged || ptyChanged || switched) broadcastSessionList();
   for (const session of [...sessionManager.activeSessions(), ...tmuxSessionManager.activeSessions()]) {
     checkStatusDrift(session);
   }
