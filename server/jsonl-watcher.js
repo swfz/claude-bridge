@@ -37,8 +37,18 @@ export class JsonlWatcher {
   // セッション開始時に呼ぶ
   // resumeSessionId / sessionId がある場合はそのファイルを直接監視
   // ない場合は cwd のプロジェクトディレクトリ内の最新ファイルを検出
-  startWatching({ bridgeSessionId, cwd, resumeSessionId, sessionId, attachExisting, fromStart, onMessage }) {
-    const projectDir = cwdToProjectDir(cwd);
+  // projectDir は JSONL の置き場が cwd から作ったものとずれる（worktree）ときの上書き。呼び出し側で検証済みのものだけ渡す
+  startWatching({
+    bridgeSessionId,
+    cwd,
+    resumeSessionId,
+    sessionId,
+    attachExisting,
+    fromStart,
+    onMessage,
+    projectDir: projectDirOverride,
+  }) {
+    const projectDir = projectDirOverride || cwdToProjectDir(cwd);
     const projectPath = join(CLAUDE_PROJECTS_DIR, projectDir);
 
     let targetFile = null;
@@ -75,6 +85,7 @@ export class JsonlWatcher {
     const state = {
       bridgeSessionId,
       cwd,
+      projectDir,
       projectPath,
       targetFile,
       linesRead,
@@ -109,8 +120,13 @@ export class JsonlWatcher {
     if (!state || !state.targetFile) return null;
     return {
       claudeSessionId: basename(state.targetFile, '.jsonl'),
-      projectDir: cwdToProjectDir(state.cwd),
+      projectDir: state.projectDir || cwdToProjectDir(state.cwd),
     };
+  }
+
+  // 監視中の JSONL のパス（分岐元の読み取り用。クライアントには出さない）。未特定なら null
+  getTargetFile(bridgeSessionId) {
+    return this.watchers.get(bridgeSessionId)?.targetFile || null;
   }
 
   // 同じ claude プロセスのまま会話の ID が変わった（`/branch`・`/clear`）ときに、監視先を新しい JSONL へ移す。

@@ -26,3 +26,69 @@ export function carryMark(list, from, to) {
   const idx = items.indexOf(from);
   return [...items.slice(0, idx + 1), to, ...items.slice(idx + 1)];
 }
+
+// サイドバーのグループの手動割り当て（sidebarTabGroups.assign）: A が手動グループに入っていれば B も同じグループへ
+// （分岐先は分岐元の直下に入れ子で並べるので、別のグループに分かれると入れ子にならない）。
+// B に既に割り当てがあれば触らない。変化が無ければ同じ参照を返す
+export function carryGroupAssign(state, from, to) {
+  const assign = state?.assign || {};
+  if (!from || !to || from === to || !assign[from] || assign[to]) return state;
+  return { ...state, assign: { ...assign, [to]: assign[from] } };
+}
+
+// session_list の forkedFromSessionId（分岐元。サーバーが JSONL の先頭から読む）から、まだ印を引き継いで
+// いない分岐先を返す。ブラウザを閉じていた間の分岐は detectSessionSwitches では拾えないので、こちらで拾う。
+// 引き継ぎは子ごとに一度だけ（人が子から外した印を毎回付け直さないため）。done は引き継ぎ済みの子の ID の Set。
+// 親から先に並べて返す（A→B→C と続けて分岐したとき、B→C を先に当てると B がまだ未指定で C が取りこぼすため。
+// 呼び出し側は返した順に当てる）
+export function pendingForkInheritances(sessions, done) {
+  const list = sessions || [];
+  const parentOf = new Map();
+  for (const s of list) {
+    if (s?.claudeSessionId && s.forkedFromSessionId && !parentOf.has(s.claudeSessionId)) {
+      parentOf.set(s.claudeSessionId, s.forkedFromSessionId);
+    }
+  }
+  // 開いているタブの中で辿れる祖先の数（輪になっていても止まる）
+  const depthOf = (id) => {
+    let depth = 0;
+    const seen = new Set([id]);
+    for (let p = parentOf.get(id); p && parentOf.has(p) && !seen.has(p); p = parentOf.get(p)) {
+      seen.add(p);
+      depth++;
+    }
+    return depth;
+  };
+  const out = [];
+  const seen = new Set();
+  for (const s of list) {
+    const to = s?.claudeSessionId;
+    const from = s?.forkedFromSessionId;
+    if (!to || !from || from === to || done?.has(to) || seen.has(to)) continue;
+    seen.add(to);
+    out.push({ from, to, depth: depthOf(to) });
+  }
+  return out.sort((a, b) => a.depth - b.depth).map(({ from, to }) => ({ from, to }));
+}
+
+export const FORK_INHERITED_KEY = 'sidebarForkInherited';
+const FORK_INHERITED_MAX = 500;
+
+export function loadForkInherited() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FORK_INHERITED_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((k) => typeof k === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+// 古いものから捨てて上限に収める（Set は追加順を保つ）
+export function saveForkInherited(done) {
+  try {
+    const list = [...(done || [])].slice(-FORK_INHERITED_MAX);
+    localStorage.setItem(FORK_INHERITED_KEY, JSON.stringify(list));
+  } catch {
+    // 保存できなくてもその場では効く（次の読み込みでもう一度引き継ぐだけ）
+  }
+}

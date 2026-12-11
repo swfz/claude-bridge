@@ -24,7 +24,14 @@ import {
   normalizeDiffScope,
 } from './utils/diffView.js';
 import { diffCommentStore } from './utils/diffComments.js';
-import { carryMark, detectSessionSwitches } from './utils/sessionSwitch.js';
+import {
+  carryGroupAssign,
+  carryMark,
+  detectSessionSwitches,
+  loadForkInherited,
+  pendingForkInheritances,
+  saveForkInherited,
+} from './utils/sessionSwitch.js';
 import { loadReviewed, migrateReviewed, saveReviewed } from './utils/diffReviewed.js';
 import RefDrawer from './components/RefDrawer.jsx';
 import NewSessionDialog from './components/NewSessionDialog.jsx';
@@ -186,6 +193,11 @@ export default function App() {
   const [sensitiveSessions, setSensitiveSessions] = useState(loadSensitive);
   // タブごとの前回の claudeSessionId（/branch・/clear で A→B に変わったことを知るため）
   const claudeIdsRef = useRef(new Map());
+  // 分岐元の Star・センシティブ指定・グループの割り当てを引き継ぎ済みの分岐先（claudeSessionId）。一度だけ引き継ぐ
+  const forkInheritedRef = useRef(null);
+  if (forkInheritedRef.current === null) forkInheritedRef.current = loadForkInherited();
+  // サイドバーのグループ分け（localStorage の sidebarTabGroups）
+  const [tabGroupState, setTabGroupState] = useState(loadTabGroups);
   // 共有モード。ON の間だけセンシティブ指定を隠す（指定自体は残す）
   const [shareMode, setShareMode] = useState(loadShareMode);
   // タブ側は「隠すかどうか」の判定だけなので Set にして毎タブの includes を避ける
@@ -299,6 +311,26 @@ export default function App() {
         const reviewed = loadReviewed();
         const movedReviewed = migrateReviewed(reviewed, from, to);
         if (movedReviewed !== reviewed) saveReviewed(movedReviewed);
+      }
+      // 分岐先（forkedFromSessionId を持つタブ）は分岐元の印とグループの割り当てを一度だけ引き継ぐ。
+      // 上の付け替えはブラウザを開いている間しか拾えないので、閉じていた間の分岐はこちらで拾う。
+      // 付け替えで既に引き継いだもの（/clear も含む）は済みにしておき、人が後から外した印を付け直さない
+      const done = forkInheritedRef.current;
+      const switchedTo = new Set(switches.map((sw) => sw.to));
+      const forks = pendingForkInheritances(msg.sessions, done).filter((f) => !switchedTo.has(f.to));
+      for (const { from, to } of forks) {
+        setSensitiveSessions((prev) => carryMark(prev, from, to));
+        setStarredSessions((prev) => carryMark(prev, from, to));
+      }
+      const inherits = [...switches, ...forks];
+      if (inherits.length > 0) {
+        setTabGroupState((prev) => {
+          const next = inherits.reduce((st, { from, to }) => carryGroupAssign(st, from, to), prev);
+          if (next !== prev) saveTabGroups(next);
+          return next;
+        });
+        for (const { to } of inherits) done.add(to);
+        saveForkInherited(done);
       }
       // busy（か待ち）を観測したら先回り表示を消し、以後は status に任せる
       setPendingTurns((prev) => clearObservedPending(prev, msg.sessions));
@@ -1508,8 +1540,8 @@ export default function App() {
   // サイドバーのタブの並び（D&D で入れ替えたもの。localStorage だけで持つ）
   const [tabOrder, setTabOrder] = useState(loadTabOrder);
   const flatOrderedSessions = useMemo(() => applyTabOrder(sessions, tabOrder), [sessions, tabOrder]);
-  // グループ分け（既定はプロジェクトで自動、D&D で手動の割り当てに上書き）。表示順＝グループ順に並べ直した列
-  const [tabGroupState, setTabGroupState] = useState(loadTabGroups);
+  // グループ分け（既定はプロジェクトで自動、D&D で手動の割り当てに上書き）。表示順＝グループ順に並べ直した列。
+  // state（tabGroupState）は session_list の受信で分岐先の割り当てを足すため、上の方で宣言している
   const updateTabGroups = useCallback((fn) => {
     setTabGroupState((prev) => {
       const next = fn(prev);
