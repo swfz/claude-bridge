@@ -16,7 +16,7 @@ import {
   listRecentSessions,
   loadSessionHistory,
 } from './claude-sessions.js';
-import { JsonlWatcher } from './jsonl-watcher.js';
+import { JsonlWatcher, nextWatchedSessionId } from './jsonl-watcher.js';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
 import { nextTabName } from './tab-title.js';
 import { readSessionSummary, readSessionTitle } from './session-summary.js';
@@ -1077,6 +1077,39 @@ async function pollChoicePrompts() {
   }
 }
 
+// `/branch`・`/clear` は同じ claude プロセス（pid 不変）のまま会話の ID を新しいものへ切り替える。
+// ステータスファイルの sessionId（refreshStatuses が statusSessionId に持つ）と監視中の JSONL が
+// 食い違ったら、監視を新しい JSONL へ付け替える。対象は pid を持つ tmux / 内蔵 PTY のタブだけ
+// （閲覧タブは claude を持たない）。内蔵 PTY の Session は claudeSessionId を持たず sessions.json にも
+// 残さないので、getSessionMeta（watcher）が唯一の正になる。付け替えたら true
+function followSessionSwitches() {
+  let switched = false;
+  for (const session of [...sessionManager.activeSessions(), ...tmuxSessionManager.activeSessions()]) {
+    const current = jsonlWatcher.getSessionMeta(session.id)?.claudeSessionId || null;
+    const next = nextWatchedSessionId(current, session.statusSessionId);
+    if (!next) continue;
+    const bridgeId = session.id;
+    const from = current;
+    // 分岐（複製された元の会話が from のもの）なら、from のピンを分岐先へ写す（from は残す）。
+    // /clear の新しい会話には複製行が無いので呼ばれない
+    const onForked = (forkedFromId) => {
+      if (forkedFromId !== from) return;
+      try {
+        const pins = storage.copyPinsForBranch(from, next);
+        if (pins) broadcast({ type: 'pins_update', sessionId: bridgeId, pins });
+      } catch (e) {
+        console.error('pins: copy for branch failed:', e.message);
+      }
+    };
+    if (!jsonlWatcher.switchSession(bridgeId, next, { onForked })) continue;
+    console.log(`session ${session.id}: claude の会話が ${current} から ${next} へ切り替わったので監視を付け替える`);
+    // 古い ID のペインのスナップショットを残すと、次の更新までに再起動したとき古い ID が再開待ちに入る
+    paneSnapshot = removePaneSnapshot(paneSnapshot, current);
+    switched = true;
+  }
+  return switched;
+}
+
 // セッションの busy/idle/waiting を定期的に最新化し、変化があればタブと選択肢カードへ反映
 const STATUS_INTERVAL = 4_000;
 const statusInterval = setInterval(async () => {
@@ -1084,7 +1117,8 @@ const statusInterval = setInterval(async () => {
     tmuxSessionManager.refreshStatuses(),
     sessionManager.refreshStatuses(),
   ]);
-  if (tmuxChanged || ptyChanged) broadcastSessionList();
+  const switched = followSessionSwitches();
+  if (tmuxChanged || ptyChanged || switched) broadcastSessionList();
   for (const session of [...sessionManager.activeSessions(), ...tmuxSessionManager.activeSessions()]) {
     checkStatusDrift(session);
   }

@@ -11,6 +11,7 @@ import {
   extractThinkingText,
   hookErrorMessage,
   awaySummaryMessage,
+  branchMessage,
   taskNotificationMessage,
   queuedAgentMessage,
   noteAgentLaunch,
@@ -353,8 +354,8 @@ export function parseHistoryLines(content) {
         const hookError = hookErrorMessage(record);
         if (hookError) messages.push(hookError);
       } else if (record.type === 'system') {
-        const recap = awaySummaryMessage(record);
-        if (recap) messages.push(recap);
+        const note = awaySummaryMessage(record) || branchMessage(record);
+        if (note) messages.push(note);
       } else if (record.type === 'queue-operation' && record.operation === 'enqueue' && record.content) {
         const task =
           taskNotificationMessage(record, record.content, pendingTasks, { queued: true }) ||

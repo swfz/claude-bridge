@@ -5,6 +5,8 @@ import { homedir } from 'os';
 export const DATA_DIR = process.env.CLAUDE_BRIDGE_DIR || join(homedir(), '.claude-bridge');
 const SESSIONS_FILE = join(DATA_DIR, 'sessions.json');
 const INBOX_DIR = join(DATA_DIR, 'inbox');
+// ファイル名に使うキー（claudeSessionId）の形
+const SESSION_KEY_RE = /^[\w-]+$/;
 
 export class Storage {
   constructor() {
@@ -38,6 +40,18 @@ export class Storage {
     } catch {
       return [];
     }
+  }
+
+  // `/branch` で分岐した先（to）へ元（from）のピンを写す。分岐先の JSONL は元の会話を同じ uuid のまま
+  // 複製するので、ピンはそのまま会話の位置に解決できる。分岐先に既にピンがあれば触らない（上書きしない）。
+  // 元のピンは残す。写したらそのピンの配列、写さなかったら null
+  copyPinsForBranch(from, to) {
+    if (!SESSION_KEY_RE.test(from || '') || !SESSION_KEY_RE.test(to || '') || from === to) return null;
+    if (this.loadPins(to).length > 0) return null;
+    const pins = this.loadPins(from);
+    if (pins.length === 0) return null;
+    this.savePins(to, pins);
+    return pins;
   }
 
   // pending review（送信前に溜めた指摘）の下書き。Submit するまで保持し、

@@ -156,6 +156,22 @@ describe('TmuxSessionManager', () => {
       assert.equal(session.waitingFor, 'input needed');
     });
 
+    it('ステータスファイルの sessionId（/branch・/clear で変わる今の会話の ID）を持ち、読めなかった回は前の値を保つ', async () => {
+      const session = manager.attachPane({ paneId: '%7', name: 's1', cwd: '/a', target: '0:1.1', claudePid: 77 });
+      const resolvePids = async () => new Map();
+      let sessionId = 'aaaa-1';
+      const readStatus = async () => ({ status: 'idle', waitingFor: null, sessionId });
+      await manager.refreshStatuses({ resolvePids, readStatus });
+      assert.equal(session.statusSessionId, 'aaaa-1');
+      sessionId = 'bbbb-2';
+      // ID が変わっただけでは status は変わらないので changed は false（付け替えは index.js が見る）
+      assert.equal(await manager.refreshStatuses({ resolvePids, readStatus }), false);
+      assert.equal(session.statusSessionId, 'bbbb-2');
+      sessionId = null;
+      await manager.refreshStatuses({ resolvePids, readStatus });
+      assert.equal(session.statusSessionId, 'bbbb-2');
+    });
+
     it('leaves claudePid null when resolvePids cannot find it', async () => {
       const session = manager.attachPane({
         paneId: '%9',

@@ -145,6 +145,8 @@ describe('listSlashCommands', () => {
     // 会話に結果が出る／そのまま動くものは残す
     assert.equal(find(commands, 'context').source, 'builtin');
     assert.equal(find(commands, 'clear').source, 'builtin');
+    // /branch はモーダルを開かず即実行される（v2.1.345 で実測。ブリッジは監視を付け替えて追従する）
+    assert.equal(find(commands, 'branch').source, 'builtin');
   });
 
   it('同梱スキル（バイナリ埋め込みの静的リスト）が候補に含まれる', async () => {

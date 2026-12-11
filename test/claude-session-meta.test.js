@@ -322,8 +322,13 @@ describe('readStatusByPid', () => {
   it('pid が無ければファイルを読まずに null を返す', async () => {
     writeFileSync(join(dirs.sessions, 'null.json'), JSON.stringify({ status: 'busy' }));
     writeFileSync(join(dirs.sessions, 'undefined.json'), JSON.stringify({ status: 'busy' }));
-    assert.deepEqual(await readStatusByPid(null), { status: null, waitingFor: null, version: null });
-    assert.deepEqual(await readStatusByPid(undefined), { status: null, waitingFor: null, version: null });
+    assert.deepEqual(await readStatusByPid(null), { status: null, waitingFor: null, version: null, sessionId: null });
+    assert.deepEqual(await readStatusByPid(undefined), {
+      status: null,
+      waitingFor: null,
+      version: null,
+      sessionId: null,
+    });
   });
 
   it('ステータスファイルから status と waitingFor を読む', async () => {
@@ -332,17 +337,27 @@ describe('readStatusByPid', () => {
       status: 'waiting',
       waitingFor: 'permission prompt',
       version: '2.1.340',
+      sessionId: null,
     });
+  });
+
+  it('sessionId を読む（/branch・/clear で書き換わる今の会話の ID）。形が合わなければ null', async () => {
+    writeMeta(42, { status: 'idle', sessionId: 'b5a1c2d3-0000-4000-8000-000000000001' });
+    assert.equal((await readStatusByPid(42)).sessionId, 'b5a1c2d3-0000-4000-8000-000000000001');
+    writeMeta(42, { status: 'idle', sessionId: '../etc/passwd' });
+    assert.equal((await readStatusByPid(42)).sessionId, null);
+    writeMeta(42, { status: 'idle', sessionId: 5 });
+    assert.equal((await readStatusByPid(42)).sessionId, null);
   });
 
   it('無い項目・文字列でない version は null にする', async () => {
     writeMeta(42, { version: 2 });
-    assert.deepEqual(await readStatusByPid(42), { status: null, waitingFor: null, version: null });
+    assert.deepEqual(await readStatusByPid(42), { status: null, waitingFor: null, version: null, sessionId: null });
   });
 
   it('ファイルが無い・壊れていれば null', async () => {
     writeFileSync(join(dirs.sessions, '43.json'), '{broken');
-    assert.deepEqual(await readStatusByPid(41), { status: null, waitingFor: null, version: null });
-    assert.deepEqual(await readStatusByPid(43), { status: null, waitingFor: null, version: null });
+    assert.deepEqual(await readStatusByPid(41), { status: null, waitingFor: null, version: null, sessionId: null });
+    assert.deepEqual(await readStatusByPid(43), { status: null, waitingFor: null, version: null, sessionId: null });
   });
 });
