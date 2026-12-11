@@ -41,7 +41,8 @@ const PERMISSION_QUESTION_RE = /^(Do you want to|Do you want|Allow )/i;
 const QUESTION_STOP_RE = /^([●✻⏺✽·]|⎿|❯\s|>\s|╭|╰|│)/;
 
 // v2.1.340 以降の AskUserQuestion は ☐ のタブ行の代わりに `Ask · 見出し` の行を出し、
-// その下の質問文を `│` の左ガター付きで描く。
+// その下の質問文を `│` の左ガター付きで描く。☐ のタブ行の形（複数質問）でも v2.1.337 には
+// 質問文がガター付きで描かれている。どちらも見出しの行で遡りを打ち切るので会話ログは巻き込まない。
 const ASK_HEADER_RE = /^Ask · (.+)$/;
 const GUTTER_RE = /^│\s?/;
 
@@ -214,7 +215,6 @@ export function parseChoicePrompt(screen) {
   const footerLine = lines.slice(block[0].line).find((l) => FOOTER_RE.test(l));
 
   let tabs = null;
-  let askHeader = false;
   for (let i = block[0].line - 1; i >= 0 && i >= block[0].line - MAX_QUESTION_LINES - 4; i--) {
     const parsed = parseTabLine(lines[i]);
     if (parsed) {
@@ -224,7 +224,6 @@ export function parseChoicePrompt(screen) {
     const ask = ASK_HEADER_RE.exec(lines[i].trim());
     if (ask) {
       tabs = { items: [{ label: ask[1].trim(), checked: false }], hasSubmit: false, canPrev: false, canNext: false };
-      askHeader = true;
       break;
     }
   }
@@ -253,7 +252,7 @@ export function parseChoicePrompt(screen) {
   });
 
   const footer = footerLine ? footerLine.trim() : '';
-  const collected = collectQuestion(lines, block[0].line, { gutter: askHeader });
+  const collected = collectQuestion(lines, block[0].line, { gutter: tabs !== null });
   const kind = detectKind({ question: collected.text, tabs, footer });
   const { question, detail } =
     kind === 'permission' ? splitPermissionQuestion(lines, collected) : { question: collected.text, detail: '' };
