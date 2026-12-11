@@ -72,6 +72,13 @@ export function buildTabGroups(sessions, state) {
   return [...manual, ...autoOrder].map(nestGroup);
 }
 
+// 入れ子の親を選ぶ優先順位（小さいほど優先）。claude を動かしているタブを親にする
+function parentRank(session) {
+  if (session?.type === 'tmux') return 0;
+  if (session?.type === 'readonly') return 2;
+  return 1;
+}
+
 // 分岐（`/branch`）の入れ子の深さの上限。これより深いものはこの段に揃える
 export const MAX_FORK_DEPTH = 2;
 
@@ -82,9 +89,13 @@ export const MAX_FORK_DEPTH = 2;
 // 返り値は {sessions, depth: Map<ブリッジ id, 深さ>}（深さ 0 のタブは Map に入れない）
 export function nestForkedTabs(sessions) {
   const list = sessions || [];
+  // 同じ claudeSessionId のタブが 2 つある（閲覧タブを tmux タブに置き換える途中など）ときは
+  // claude を動かしている方（tmux > 内蔵 PTY > 閲覧）を親にする。同じ種類なら先に並んでいる方
   const byClaudeId = new Map();
   for (const s of list) {
-    if (s?.claudeSessionId && !byClaudeId.has(s.claudeSessionId)) byClaudeId.set(s.claudeSessionId, s);
+    if (!s?.claudeSessionId) continue;
+    const cur = byClaudeId.get(s.claudeSessionId);
+    if (!cur || parentRank(s) < parentRank(cur)) byClaudeId.set(s.claudeSessionId, s);
   }
   const parentOf = (s) => {
     const p = s.forkedFromSessionId ? byClaudeId.get(s.forkedFromSessionId) : null;

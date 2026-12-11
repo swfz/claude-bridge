@@ -10,39 +10,8 @@ import {
   shouldAttachPaste,
   submitState,
 } from '../utils/attachments.js';
+import { drafts, getAttachments, patchAttachment, setAttachments, subscribeAttachments } from '../utils/inputDrafts.js';
 import './InputBar.css';
-
-// タブ（セッション）ごとの書きかけテキスト。InputBar は key={draftKey} で
-// タブ切替のたびに remount されるため、state ではなくモジュールレベルで保持する
-const drafts = new Map();
-
-// タブごとの添付（{id, name, size, type, status: 'uploading'|'done'|'error', path, error, previewUrl}）。
-// drafts と同じ理由でモジュールレベルに置く。アップロード中にタブを切り替えても完了を書き込めるよう、
-// コンポーネントの state ではなくここを更新して購読者（useSyncExternalStore）に知らせる
-const attachmentsByKey = new Map();
-const attachmentListeners = new Set();
-const NO_ATTACHMENTS = [];
-
-function getAttachments(key) {
-  return attachmentsByKey.get(key) || NO_ATTACHMENTS;
-}
-
-function setAttachments(key, updater) {
-  const next = updater(getAttachments(key));
-  if (next.length > 0) attachmentsByKey.set(key, next);
-  else attachmentsByKey.delete(key);
-  attachmentListeners.forEach((listener) => listener());
-}
-
-function subscribeAttachments(listener) {
-  attachmentListeners.add(listener);
-  return () => attachmentListeners.delete(listener);
-}
-
-// 外した・送ったあとに届いた結果は捨てる（id が残っているものだけ更新する）
-function patchAttachment(key, id, patch) {
-  setAttachments(key, (list) => list.map((a) => (a.id === id ? { ...a, ...patch } : a)));
-}
 
 function revokePreview(attachment) {
   if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);

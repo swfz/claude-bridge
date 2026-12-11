@@ -42,6 +42,8 @@ import HomeView from './components/HomeView.jsx';
 import TopBar from './components/TopBar.jsx';
 import { loadStarred, saveStarred, toggleStarred } from './utils/starredSessions.js';
 import { applyTabOrder, loadTabOrder, moveTab, saveTabOrder } from './utils/tabOrder.js';
+import { orderForReplacement, replacedActiveId, replacedTabIds } from './utils/tabReplace.js';
+import { migrateDraft } from './utils/inputDrafts.js';
 import {
   assignTabToGroup,
   buildTabGroups,
@@ -198,6 +200,9 @@ export default function App() {
   if (forkInheritedRef.current === null) forkInheritedRef.current = loadForkInherited();
   // サイドバーのグループ分け（localStorage の sidebarTabGroups）
   const [tabGroupState, setTabGroupState] = useState(loadTabGroups);
+  // サイドバーのタブの並び（D&D で入れ替えたもの。localStorage だけで持つ）。
+  // session_list の受信で、閲覧タブを tmux タブに置き換えたときに同じ位置を保つため、上の方で宣言している
+  const [tabOrder, setTabOrder] = useState(loadTabOrder);
   // 共有モード。ON の間だけセンシティブ指定を隠す（指定自体は残す）
   const [shareMode, setShareMode] = useState(loadShareMode);
   // タブ側は「隠すかどうか」の判定だけなので Set にして毎タブの includes を避ける
@@ -296,8 +301,39 @@ export default function App() {
 
   useEffect(() => {
     return on('session_list', (msg) => {
+      const prevSessions = sessionsRef.current;
       setSessions(msg.sessions);
       sessionsRef.current = msg.sessions;
+      // 閲覧タブが同じ claudeSessionId の tmux タブに置き換えられた（サーバーが閉じた）。
+      // 見ていたなら tmux タブへ移り、同じ位置に出るよう並びを保ち、閉じたタブの手元の会話・境界情報を捨てる
+      const replaced = msg.replacedTabs || [];
+      if (replaced.length > 0) {
+        // 入力欄の書きかけと添付はブリッジ ID がキーなので、閉じた閲覧タブから tmux タブへ移す
+        // （後始末と、アクティブが移って入力欄が key で作り直されるより前に）
+        for (const { from, to } of replaced) {
+          if (!msg.sessions.some((s) => s.id === from)) migrateDraft(from, to);
+        }
+        const nextActive = replacedActiveId(activeSessionIdRef.current, replaced, msg.sessions);
+        if (nextActive) {
+          setActiveSessionId(nextActive);
+          // 末尾の「active が死んでいたら最新へ寄せる」fallback に上書きされないよう、ref も先に移す
+          activeSessionIdRef.current = nextActive;
+        }
+        setTabOrder((prev) => {
+          const next = orderForReplacement(prevSessions, prev, replaced);
+          if (!next) return prev;
+          saveTabOrder(next);
+          return next;
+        });
+        const closed = replacedTabIds(replaced, msg.sessions);
+        for (const id of closed) localStorage.removeItem(`historyBoundary:${id}`);
+        setMessagesBySession((prev) => {
+          if (!closed.some((id) => id in prev)) return prev;
+          const next = { ...prev };
+          for (const id of closed) delete next[id];
+          return next;
+        });
+      }
       // /branch・/clear で claudeSessionId が A→B に変わったタブは、A に付けた Star・センシティブ指定を B にも付ける。
       // タブの並び・グループの割り当ての A のキーは置き換えない（分岐元 A を別のタブとして開き直すときのために残す）。
       // setSessions と同じバッチで更新する（effect にすると、共有モードで B が未指定のまま 1 フレーム描かれる）
@@ -1537,8 +1573,6 @@ export default function App() {
 
   // 画面全体のキー操作（Ctrl+D/U の半画面スクロール、Alt+Shift+J/K・Alt+数字 のタブ移動）。
   // タブの並びと絞り込みはサイドバー（SessionTabs）と同じにする（隠しているタブへ飛ばないように）
-  // サイドバーのタブの並び（D&D で入れ替えたもの。localStorage だけで持つ）
-  const [tabOrder, setTabOrder] = useState(loadTabOrder);
   const flatOrderedSessions = useMemo(() => applyTabOrder(sessions, tabOrder), [sessions, tabOrder]);
   // グループ分け（既定はプロジェクトで自動、D&D で手動の割り当てに上書き）。表示順＝グループ順に並べ直した列。
   // state（tabGroupState）は session_list の受信で分岐先の割り当てを足すため、上の方で宣言している

@@ -261,18 +261,27 @@ describe('分岐元の読み取り（サーバー）', () => {
 });
 
 describe('shouldOpenForkParent', () => {
-  it('分岐（forkedFrom が付け替え前の ID）で、分岐元のタブが無ければ開く', () => {
-    assert.equal(shouldOpenForkParent({ forkedFromId: A, previousId: A, sessions: [tab('b', B)] }), true);
+  it('分岐（forkedFrom が付け替え前の ID）で、分岐元のタブが無ければ tmux で開く', () => {
+    assert.equal(shouldOpenForkParent({ forkedFromId: A, previousId: A, sessions: [tab('b', B)] }), 'tmux');
   });
 
   it('/clear（forkedFrom が無い・元の ID と違う）では開かない', () => {
-    assert.equal(shouldOpenForkParent({ forkedFromId: null, previousId: A, sessions: [] }), false);
-    assert.equal(shouldOpenForkParent({ forkedFromId: C, previousId: A, sessions: [] }), false);
+    assert.equal(shouldOpenForkParent({ forkedFromId: null, previousId: A, sessions: [] }), null);
+    assert.equal(shouldOpenForkParent({ forkedFromId: C, previousId: A, sessions: [] }), null);
   });
 
   it('同じ claudeSessionId のタブが既にあれば開かない', () => {
     const sessions = [tab('b', B), { ...tab('r', A), type: 'readonly' }];
-    assert.equal(shouldOpenForkParent({ forkedFromId: A, previousId: A, sessions }), false);
+    assert.equal(shouldOpenForkParent({ forkedFromId: A, previousId: A, sessions }), null);
+  });
+
+  it('分岐元がどこかで起動中なら resume せず閲覧タブにする', () => {
+    const running = [{ sessionId: C }, { sessionId: A }];
+    assert.equal(shouldOpenForkParent({ forkedFromId: A, previousId: A, sessions: [], running }), 'readonly');
+    assert.equal(
+      shouldOpenForkParent({ forkedFromId: A, previousId: A, sessions: [], running: [{ sessionId: C }] }),
+      'tmux',
+    );
   });
 });
 

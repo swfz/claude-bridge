@@ -17,7 +17,8 @@ import {
   loadSessionHistory,
 } from './claude-sessions.js';
 import { JsonlWatcher, nextWatchedSessionId } from './jsonl-watcher.js';
-import { createForkParentCache, shouldOpenForkParent } from './fork-parent.js';
+import { createForkParentCache, createForkParentOpener } from './fork-parent.js';
+import { applyReadonlyReplacements, createReplacementLog, planReadonlyReplacements } from './tab-replace.js';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
 import { nextTabName } from './tab-title.js';
 import { readSessionSummary, readSessionTitle } from './session-summary.js';
@@ -481,10 +482,30 @@ function allSessions() {
   });
 }
 
+// 同じ claudeSessionId の tmux タブが開いた閲覧タブを閉じる（tab-replace.js）。閉じたら true
+const tabReplacements = createReplacementLog();
+function replaceShadowedReadonlyTabs(sessions = allSessions()) {
+  const plan = planReadonlyReplacements(sessions);
+  if (plan.length === 0) return false;
+  applyReadonlyReplacements(plan, {
+    stopWatching: (id) => jsonlWatcher.stopWatching(id),
+    removeReadonly: (id) => readonlySessionManager.remove(id),
+    getTmuxTab: (id) => tmuxSessionManager.getSession(id),
+    log: (message) => console.log(message),
+  });
+  tabReplacements.record(plan);
+  return true;
+}
+
+function sessionListPayload(sessions = allSessions()) {
+  return { type: 'session_list', sessions, replacedTabs: tabReplacements.list(sessions) };
+}
+
 function broadcastSessionList() {
-  const sessions = allSessions();
+  let sessions = allSessions();
+  if (replaceShadowedReadonlyTabs(sessions)) sessions = allSessions();
   persistOpenTabs(sessions);
-  broadcast({ type: 'session_list', sessions });
+  broadcast(sessionListPayload(sessions));
 }
 
 // ---- 開いていたものの保存と再起動後の復元（server/open-tabs.js） ----
@@ -700,7 +721,20 @@ async function startNewSessionInTmux(ws, { name, userNamed, cwd, worktree, workt
 
 // tmux タブを作って JSONL 監視を始めるところまで（ws には何も送らない）。
 // 起動時の復元と一括再開はこれだけを使う（session_opened でアクティブタブを奪わないため）
-function openTmuxTab({ id, paneId, name, userNamed, cwd, target, claudePid, claudeSessionId, status, waitingFor }) {
+// projectDir は JSONL の置き場が cwd から作ったものとずれる（worktree）ときの上書き（分岐元の自動再開が渡す）
+function openTmuxTab({
+  id,
+  paneId,
+  name,
+  userNamed,
+  cwd,
+  target,
+  claudePid,
+  claudeSessionId,
+  status,
+  waitingFor,
+  projectDir,
+}) {
   const session = tmuxSessionManager.attachPane({
     id,
     paneId,
@@ -715,7 +749,9 @@ function openTmuxTab({ id, paneId, name, userNamed, cwd, target, claudePid, clau
 
   // ペインごとに解決済みの sessionId がある場合だけ JSONL に紐づける。
   // cwd の最新 JSONL 推定は、複数 tmux セッション/同一 cwd で取り違えるため使わない。
-  const resolved = resolveTmuxJsonlTarget({ claudeSessionId, cwd });
+  const overrideDir = isValidProjectDir(projectDir) ? projectDir : undefined;
+  const base = resolveTmuxJsonlTarget({ claudeSessionId, cwd });
+  const resolved = base && overrideDir ? { ...base, projectDir: overrideDir } : base;
   if (resolved) {
     // JSONL 監視開始（新規メッセージのみ配信）
     jsonlWatcher.startWatching({
@@ -723,6 +759,7 @@ function openTmuxTab({ id, paneId, name, userNamed, cwd, target, claudePid, clau
       cwd,
       sessionId: resolved.sessionId,
       attachExisting: true,
+      projectDir: overrideDir,
       onMessage: (chatMsg) => broadcast(chatMsg),
     });
   }
@@ -816,6 +853,8 @@ async function restoreOpenTabs() {
     pendingTabs = saved.pending;
     unrestoredTabs = saved.tabs;
   } finally {
+    // 前回の閲覧タブと tmux タブが両方戻ったら閲覧タブを閉じる（再接続したクライアントは replacedTabs で移る）
+    replaceShadowedReadonlyTabs();
     openTabsReady = true;
     persistOpenTabs();
   }
@@ -1104,29 +1143,48 @@ async function pollChoicePrompts() {
   }
 }
 
-// `/branch` で分岐したら、分岐元（from）を閲覧タブで開き直す（同じプロセスはもう分岐先を動かしているので、
-// 分岐元を見る手段がタブから消えるため）。session_opened は送らずアクティブタブを奪わない。
-// 分岐先の親はここで分かっているので、読み直しを待たずにキャッシュへ入れて同じ配信で入れ子にする
+// `/branch` で分岐したら、分岐元（from）を開き直す（同じプロセスはもう分岐先を動かしているので、
+// 分岐元を動かす・見る手段がタブから消えるため）。既定は tmux の新しい window で `claude --resume <from>` を
+// 起こして tmux タブにし、tmux が使えない・失敗したとき、分岐元がどこかで起動中のときは閲覧タブにする
+// （判定と手順は fork-parent.js の shouldOpenForkParent / createForkParentOpener）。
+// どちらも session_opened は送らずアクティブタブを奪わない（openTmuxTab / openReadonlyTab）
+const forkParentOpener = createForkParentOpener({
+  listSessions: () => allSessions(),
+  listRunning: () => listRunningSessions({ metaOnly: true }),
+  sessionCwd: async ({ claudeSessionId, projectDir }) =>
+    isValidProjectDir(projectDir) && /^[\w-]+$/.test(claudeSessionId || '')
+      ? (await readSessionSummary(join(CLAUDE_PROJECTS_DIR, projectDir, `${claudeSessionId}.jsonl`))).cwd || null
+      : null,
+  // E2E の fixture サーバーは本物の tmux を触らないよう閲覧タブに倒す（playwright.config.js が設定する）
+  resumeEnabled: process.env.CLAUDE_BRIDGE_FORK_PARENT_RESUME !== '0',
+  resolveCwd: (args) => resolveResumeCwd(args),
+  resumeInTmux: (args) => resumeInTmuxWindow(args),
+  openTmuxTab: (args) => openTmuxTab({ ...args, claudePid: null }).session,
+  openReadonlyTab: (args) => openReadonlyTab(args),
+  onChange: () => broadcastSessionList(),
+  onResumed: (pane, { claudeSessionId, cwd }) => {
+    paneSnapshot = upsertPaneSnapshot(paneSnapshot, { ...pane, claudeSessionId, cwd });
+    persistOpenTabs();
+  },
+  notifyError: (message) => broadcast({ type: 'home_error', message }),
+  log: (message) => console.error(message),
+});
+
 function openForkParentTab(bridgeId, forkedFromId, from) {
   const file = jsonlWatcher.getTargetFile(bridgeId);
   // 分岐先の親は複製行の forkedFrom そのもの。読み直しを待たずに入れておく（分岐元のタブが既にあっても入れ子にするため）
   if (file && forkedFromId) forkParents.set(file, forkedFromId);
-  if (shouldOpenForkParent({ forkedFromId, previousId: from, sessions: allSessions() })) {
-    const child = findSession(bridgeId);
-    try {
-      openReadonlyTab({
-        // 分岐先のタブ名は分岐直前の会話のタイトルなので、分岐元にもそれを使う（以後は定期更新に任せる）
-        name: child?.name,
-        cwd: child?.cwd,
-        claudeSessionId: from,
-        // 分岐元は分岐先と同じ置き場にある（worktree で cwd から作るとずれるため、置き場をそのまま渡す）
-        projectDir: file ? basename(dirname(file)) : undefined,
-      });
-    } catch (e) {
-      console.error(`fork: 分岐元 ${from} を閲覧タブで開けませんでした:`, e.message);
-    }
-  }
   broadcastSessionList();
+  const child = findSession(bridgeId);
+  forkParentOpener
+    .open({
+      forkedFromId,
+      previousId: from,
+      child: child ? { name: child.name, cwd: child.cwd, type: child.type, target: child.target } : null,
+      // 分岐元は分岐先と同じ置き場にある（worktree で cwd から作るとずれるため、置き場をそのまま渡す）
+      projectDir: file ? basename(dirname(file)) : undefined,
+    })
+    .catch((e) => console.error(`fork: 分岐元 ${from} を開けませんでした:`, e.message));
 }
 
 // `/branch`・`/clear` は同じ claude プロセス（pid 不変）のまま会話の ID を新しいものへ切り替える。
@@ -1145,7 +1203,7 @@ function followSessionSwitches() {
     // 分岐（複製された元の会話が from のもの）なら、from のピンを分岐先へ写す（from は残す）。
     // /clear の新しい会話には複製行が無いので呼ばれない
     const onForked = (forkedFromId) => {
-      // 分岐元を閲覧タブで開き直す（開くかどうかの判定は shouldOpenForkParent。分岐元が from でなければ開かない）
+      // 分岐元を開き直す（開くかどうか・tmux か閲覧かの判定は shouldOpenForkParent。分岐元が from でなければ開かない）
       openForkParentTab(bridgeId, forkedFromId, from);
       if (forkedFromId !== from) return;
       try {
@@ -1267,12 +1325,7 @@ wss.on('connection', (ws) => {
   });
 
   sendTo(ws, { type: 'server_hello', bootId: BOOT_ID });
-  ws.send(
-    JSON.stringify({
-      type: 'session_list',
-      sessions: allSessions(),
-    }),
-  );
+  sendTo(ws, sessionListPayload());
   sendTo(ws, restorableTabsPayload());
   sendTo(ws, { type: 'format_drift', entries: driftReporter.list() });
 
@@ -1946,6 +1999,11 @@ wss.on('connection', (ws) => {
         // tmux の `new-window -c` は存在しないディレクトリだと黙ってホームに落ちるので、
         // cwd は resolveResumeCwd で確かめてから渡す（worktree が消えていれば元リポジトリへ）。
         let resumedSession = null;
+        // /branch の分岐元を裏で tmux に起こしている最中なら、もう 1 本立てない（そちらのタブが開く）
+        if (forkParentOpener.isOpening(msg.claudeSessionId)) {
+          sendTo(ws, { type: 'home_error', message: '分岐元のセッションを tmux で再開している最中です' });
+          break;
+        }
         try {
           let cwd = msg.cwd;
           if (cwd) {
