@@ -24,9 +24,15 @@ export default function ReviewDraftPanel({ items, incomingAnchor, readonly, onSa
   const startX = useRef(0);
   const startWidth = useRef(0);
 
+  // サーバー由来が空なら、いまの空欄をそのまま使う。作り直すと欄の id（＝ textarea）が替わり、
+  // 開いた直後（マウント時の初回実行・get_review の空応答）に打った文字が捨てた方の欄に入って消える
   useEffect(() => {
     if (touched.current) return;
-    setDraft(items.length ? items : [newItem()]);
+    setDraft((prev) => {
+      if (items.length) return items;
+      const [only] = prev;
+      return prev.length === 1 && !(only.text || '').trim() && !only.anchor ? prev : [newItem()];
+    });
   }, [items]);
 
   const persist = useCallback(
