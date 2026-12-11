@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TbFile, TbPlus, TbX } from 'react-icons/tb';
 import { isConfirmShortcut, isDeleteItemShortcut, isSubmitAllShortcut } from '../utils/keys.js';
 import { isBlockingDrawerOpen } from '../utils/drawers.js';
@@ -91,9 +91,11 @@ export default function ReviewDraftPanel({ items, incomingAnchor, readonly, onSa
     }
   }, [incomingAnchor]);
 
-  // 既にある欄に引用が付いた場合は autoFocus（マウント時のみ）では効かないので、明示的に移す
+  // 既にある欄に引用が付いた場合は autoFocus（マウント時のみ）では効かないので、明示的に移す。
+  // 描画より前に移す（useLayoutEffect）。useEffect だと引用が画面に出てからフォーカスが移るまでに
+  // 間があり、その間に打った先頭の文字が指摘欄に入らず欠けていた
   const inputRefs = useRef(new Map());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (focusId) inputRefs.current.get(focusId)?.focus();
   }, [focusId]);
 
