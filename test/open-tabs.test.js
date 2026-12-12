@@ -872,3 +872,31 @@ describe('mergeUnrestoredTabs', () => {
     assert.deepEqual(mergeUnrestoredTabs(current), current);
   });
 });
+
+describe('/branch で開き直した分岐元の閲覧タブ', () => {
+  it('保存して読み直すと、claude が動いていなくても再開待ちに回さず閲覧タブとして置き場ごと開き直す', () => {
+    const SID = 'aaaaaaaa-0000-4000-8000-00000000000f';
+    const sessions = [
+      {
+        id: 'fork-parent',
+        type: 'readonly',
+        alive: true,
+        name: '分岐元',
+        cwd: '/home/u/app/.claude/worktrees/x',
+        // worktree の置き場は cwd から作ったものとずれ得るので、分岐先の置き場を持つ
+        projectDir: '-home-u-app--claude-worktrees-x',
+        claudeSessionId: SID,
+        forkedFromSessionId: 'zzzzzzzz-0000-4000-8000-000000000000',
+      },
+    ];
+    const saved = sanitizeOpenTabs(JSON.parse(JSON.stringify({ tabs: tabsFromSessions(sessions) })));
+    const plan = planRestore(saved, [], []);
+    assert.deepEqual(plan.pending, []);
+    assert.equal(plan.readonly.length, 1);
+    assert.equal(plan.readonly[0].claudeSessionId, SID);
+    assert.equal(plan.readonly[0].id, 'fork-parent');
+    assert.equal(plan.readonly[0].projectDir, '-home-u-app--claude-worktrees-x');
+    // 親子関係は保存しない（JSONL の forkedFrom から毎回引く）
+    assert.equal('forkedFromSessionId' in plan.readonly[0], false);
+  });
+});

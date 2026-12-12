@@ -66,6 +66,8 @@ export default defineConfig({
       CLAUDE_BRIDGE_SHELL_TASKS_ROOT: SHELL_TASKS_DIR,
       // PR のマージ状態を gh で取りに行かない（fixture の PR は実在しない）
       CLAUDE_BRIDGE_DISABLE_GH: '1',
+      // /branch の分岐元を tmux で再開しない（閲覧タブで開く）。fixture サーバーから本物の tmux を触らないため
+      CLAUDE_BRIDGE_FORK_PARENT_RESUME: '0',
     },
   },
 });

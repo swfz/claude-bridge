@@ -239,12 +239,18 @@ export class SessionManager {
 
   // 各セッションの status / waitingFor を最新化。変化があれば true を返す
   // （waitingFor は選択肢待ちの検知に使う）
-  async refreshStatuses() {
+  async refreshStatuses({ readStatus = readStatusByPid } = {}) {
     let changed = false;
     for (const s of this.sessions.values()) {
       const pid = s.claudePid;
       if (pid == null) continue;
-      const { status, waitingFor } = await readStatusByPid(pid);
+      const { status, waitingFor, version, sessionId } = await readStatus(pid);
+      // 今そのプロセスが書いている会話の ID（/branch・/clear で変わる）。読めなかった回は前の値を保つ
+      if (sessionId) s.statusSessionId = sessionId;
+      // 形式のずれの判定用に、ステータスファイルの生の値を持つ（status はブリッジが 'starting' 等を入れる）
+      s.rawStatus = { status, waitingFor };
+      // バージョンは表示に使わないので changed には数えない（形式のずれの記録用）
+      if (version) s.claudeVersion = version;
       if (status !== s.status || waitingFor !== s.waitingFor) {
         s.status = status;
         s.waitingFor = waitingFor;

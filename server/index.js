@@ -4,7 +4,7 @@ import { WebSocketServer } from 'ws';
 import { existsSync, lstatSync, readdirSync } from 'fs';
 import { rm } from 'fs/promises';
 import { randomUUID } from 'crypto';
-import { extname, join, dirname, resolve } from 'path';
+import { basename, extname, join, dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { SessionManager, ReadonlySessionManager } from './session.js';
 import { resolveResumeCwd, isValidProjectDir } from './resume-cwd.js';
@@ -16,7 +16,9 @@ import {
   listRecentSessions,
   loadSessionHistory,
 } from './claude-sessions.js';
-import { JsonlWatcher } from './jsonl-watcher.js';
+import { JsonlWatcher, nextWatchedSessionId } from './jsonl-watcher.js';
+import { createForkParentCache, createForkParentOpener } from './fork-parent.js';
+import { applyReadonlyReplacements, createReplacementLog, planReadonlyReplacements } from './tab-replace.js';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
 import { nextTabName } from './tab-title.js';
 import { readSessionSummary, readSessionTitle } from './session-summary.js';
@@ -38,6 +40,7 @@ import {
   listClaudeTmuxPanes,
   resolveTmuxJsonlTarget,
   resumeInTmuxWindow,
+  setTmuxDriftHandler,
   launchInTmuxWindow,
   TmuxSessionManager,
 } from './tmux-session.js';
@@ -55,6 +58,15 @@ import {
   upsertPaneSnapshot,
 } from './open-tabs.js';
 import { parseChoicePrompt } from './choice-prompt.js';
+import {
+  checkChoiceKeyEffect,
+  checkChoicePrompt,
+  checkStatusValues,
+  createDriftReporter,
+  createMismatchTracker,
+  isSingleSelectAnswer,
+  statusValuesForDrift,
+} from './format-drift.js';
 import { listSubagentTasks, readSubagentTranscript } from './subagent-tasks.js';
 import { listShellTasks, readShellTaskOutput } from './shell-tasks.js';
 import { readRateLimits } from './rate-limits.js';
@@ -432,6 +444,20 @@ function findSession(id) {
   return sessionManager.getSession(id) || tmuxSessionManager.getSession(id) || readonlySessionManager.getSession(id);
 }
 
+// `/branch` の分岐元（JSONL の先頭の forkedFrom）。サイドバーで分岐先を分岐元の直下に入れ子にするため
+const forkParents = createForkParentCache();
+
+// 監視中の JSONL の分岐元を非同期で読み、新しく分かったら session_list を配り直す
+// （allSessions は同期なので、ここでは待たない）
+function scheduleForkParentLookup(filePath) {
+  forkParents
+    .refresh(filePath)
+    .then((changed) => {
+      if (changed) broadcastSessionList();
+    })
+    .catch(() => {});
+}
+
 function allSessions() {
   const sessions = [
     ...sessionManager.listSessions(),
@@ -440,16 +466,46 @@ function allSessions() {
   ];
   // watcher が把握している JSONL から claudeSessionId / projectDir を付与する。
   // ブラウザ再読込後にクライアントが履歴を再取得できるようにするため。
+  // 分岐先なら分岐元の ID（forkedFromSessionId）も付ける
   return sessions.map((s) => {
     const meta = jsonlWatcher.getSessionMeta(s.id);
-    return meta ? { ...s, ...meta } : s;
+    const file = jsonlWatcher.getTargetFile(s.id);
+    let forkedFromSessionId = null;
+    if (file) {
+      forkedFromSessionId = forkParents.peek(file);
+      if (!forkedFromSessionId) scheduleForkParentLookup(file);
+    }
+    const withMeta = meta ? { ...s, ...meta } : s;
+    return forkedFromSessionId && forkedFromSessionId !== withMeta.claudeSessionId
+      ? { ...withMeta, forkedFromSessionId }
+      : withMeta;
   });
 }
 
+// 同じ claudeSessionId の tmux タブが開いた閲覧タブを閉じる（tab-replace.js）。閉じたら true
+const tabReplacements = createReplacementLog();
+function replaceShadowedReadonlyTabs(sessions = allSessions()) {
+  const plan = planReadonlyReplacements(sessions);
+  if (plan.length === 0) return false;
+  applyReadonlyReplacements(plan, {
+    stopWatching: (id) => jsonlWatcher.stopWatching(id),
+    removeReadonly: (id) => readonlySessionManager.remove(id),
+    getTmuxTab: (id) => tmuxSessionManager.getSession(id),
+    log: (message) => console.log(message),
+  });
+  tabReplacements.record(plan);
+  return true;
+}
+
+function sessionListPayload(sessions = allSessions()) {
+  return { type: 'session_list', sessions, replacedTabs: tabReplacements.list(sessions) };
+}
+
 function broadcastSessionList() {
-  const sessions = allSessions();
+  let sessions = allSessions();
+  if (replaceShadowedReadonlyTabs(sessions)) sessions = allSessions();
   persistOpenTabs(sessions);
-  broadcast({ type: 'session_list', sessions });
+  broadcast(sessionListPayload(sessions));
 }
 
 // ---- 開いていたものの保存と再起動後の復元（server/open-tabs.js） ----
@@ -665,7 +721,20 @@ async function startNewSessionInTmux(ws, { name, userNamed, cwd, worktree, workt
 
 // tmux タブを作って JSONL 監視を始めるところまで（ws には何も送らない）。
 // 起動時の復元と一括再開はこれだけを使う（session_opened でアクティブタブを奪わないため）
-function openTmuxTab({ id, paneId, name, userNamed, cwd, target, claudePid, claudeSessionId, status, waitingFor }) {
+// projectDir は JSONL の置き場が cwd から作ったものとずれる（worktree）ときの上書き（分岐元の自動再開が渡す）
+function openTmuxTab({
+  id,
+  paneId,
+  name,
+  userNamed,
+  cwd,
+  target,
+  claudePid,
+  claudeSessionId,
+  status,
+  waitingFor,
+  projectDir,
+}) {
   const session = tmuxSessionManager.attachPane({
     id,
     paneId,
@@ -680,7 +749,9 @@ function openTmuxTab({ id, paneId, name, userNamed, cwd, target, claudePid, clau
 
   // ペインごとに解決済みの sessionId がある場合だけ JSONL に紐づける。
   // cwd の最新 JSONL 推定は、複数 tmux セッション/同一 cwd で取り違えるため使わない。
-  const resolved = resolveTmuxJsonlTarget({ claudeSessionId, cwd });
+  const overrideDir = isValidProjectDir(projectDir) ? projectDir : undefined;
+  const base = resolveTmuxJsonlTarget({ claudeSessionId, cwd });
+  const resolved = base && overrideDir ? { ...base, projectDir: overrideDir } : base;
   if (resolved) {
     // JSONL 監視開始（新規メッセージのみ配信）
     jsonlWatcher.startWatching({
@@ -688,6 +759,7 @@ function openTmuxTab({ id, paneId, name, userNamed, cwd, target, claudePid, clau
       cwd,
       sessionId: resolved.sessionId,
       attachExisting: true,
+      projectDir: overrideDir,
       onMessage: (chatMsg) => broadcast(chatMsg),
     });
   }
@@ -711,6 +783,8 @@ function openReadonlyTab({ id, name, userNamed, cwd, claudeSessionId, projectDir
       cwd,
       resumeSessionId: claudeSessionId,
       attachExisting: true,
+      // JSONL の置き場が cwd から作ったものとずれる（worktree）ときのため、分かっている置き場を優先する
+      projectDir: isValidProjectDir(projectDir) ? projectDir : undefined,
       onMessage: (chatMsg) => broadcast(chatMsg),
     });
   } catch (e) {
@@ -779,6 +853,8 @@ async function restoreOpenTabs() {
     pendingTabs = saved.pending;
     unrestoredTabs = saved.tabs;
   } finally {
+    // 前回の閲覧タブと tmux タブが両方戻ったら閲覧タブを閉じる（再接続したクライアントは replacedTabs で移る）
+    replaceShadowedReadonlyTabs();
     openTabsReady = true;
     persistOpenTabs();
   }
@@ -954,18 +1030,74 @@ wss.on('close', () => clearInterval(pingInterval));
 
 // 選択肢プロンプト（AskUserQuestion / ツール許可 / trust 確認）の現在の状態を画面から読む。
 // JSONL には回答後にしか書かれないので、待っている間の情報源は画面テキストだけ。
-async function readChoicePrompt(session) {
-  if (!session || typeof session.getScreenText !== 'function') return null;
+// 戻り値は { ok, screen, prompt }。ok: false は画面を読めなかった（tmux の失敗など）で、
+// 「読んだがパースできなかった」（ok: true, prompt: null）と分ける（形式のずれの判定で取り違えないため）
+async function readChoiceScreen(session) {
+  if (!session || typeof session.getScreenText !== 'function') return { ok: false, screen: '', prompt: null };
+  let screen;
   try {
-    return parseChoicePrompt(await session.getScreenText());
+    screen = await session.getScreenText();
   } catch (e) {
     console.error(`Failed to read screen of session ${session.id}:`, e.message);
-    return null;
+    return { ok: false, screen: '', prompt: null };
   }
+  try {
+    return { ok: true, screen, prompt: parseChoicePrompt(screen) };
+  } catch (e) {
+    console.error(`Failed to parse screen of session ${session.id}:`, e.message);
+    return { ok: true, screen, prompt: null };
+  }
+}
+
+async function readChoicePrompt(session) {
+  return (await readChoiceScreen(session)).prompt;
+}
+
+// --- 形式のずれ（format-drift.js）。Claude Code の描き方・状態ファイルが想定と変わった目印を画面に知らせる ---
+const driftReporter = createDriftReporter({
+  dataDir: DATA_DIR,
+  onChange: (entries) => broadcast({ type: 'format_drift', entries }),
+});
+driftReporter.load().catch((e) => console.error('Failed to load format drift entries:', e.message));
+// 選択肢の画面は status と描き直しが同期しないので 2 回続けて（約 8 秒）食い違ったときだけ報告する
+const choiceDriftTracker = createMismatchTracker({ threshold: 2 });
+// 状態ファイルの値は表示の遅れが無いので、食い違いが始まった 1 回目で報告する（続く間は報告しない）
+const statusDriftTracker = createMismatchTracker({ threshold: 1 });
+
+function reportDrift(session, drift, sample = null) {
+  driftReporter
+    .report({
+      ...drift,
+      version: session?.claudeVersion ?? null,
+      sample,
+      sessionLabel: session?.name ?? null,
+    })
+    .catch((e) => console.error('Failed to record format drift:', e.message));
+}
+
+setTmuxDriftHandler((session, drift, screen) => reportDrift(session, drift, screen));
+
+// 判定するのはステータスファイルから読んだ生の値だけ（session.status はブリッジ自身が
+// 'starting' / 'failed' を入れるので見ない）。claudePid が分からないセッションは判定しない
+function checkStatusDrift(session) {
+  const values = statusValuesForDrift(session);
+  if (!values) return;
+  for (const { field, drift } of checkStatusValues(values)) {
+    if (statusDriftTracker.observe(`${session.id}:${field}`, drift?.signature ?? null)) reportDrift(session, drift);
+  }
+}
+
+// タブを閉じる・切り離す・終了したときに、そのセッションの連続回数の記録を捨てる
+function forgetSessionDrift(sessionId) {
+  choiceDriftTracker.clear(`${sessionId}:choice`);
+  statusDriftTracker.clear(`${sessionId}:status`);
+  statusDriftTracker.clear(`${sessionId}:waitingFor`);
 }
 
 // キーを送ってから TUI が描き直すまでの待ち
 const SCREEN_SETTLE_MS = 450;
+// キーが効いていないように見えたとき、描き直しの遅れでないかを確かめるために追加で待つ時間
+const KEY_EFFECT_RECHECK_MS = 1000;
 
 // クライアントへ配った内容（sessionId -> JSON 文字列）。同じものを送り続けないための記録
 const lastChoicePrompts = new Map();
@@ -973,9 +1105,11 @@ const lastChoicePrompts = new Map();
 // 回答直後に「まだ待ち」と見せないよう、そのセッションの status だけ先に更新する
 async function refreshSessionStatus(session) {
   if (!session || session.claudePid == null) return;
-  const { status, waitingFor } = await readStatusByPid(session.claudePid);
+  const { status, waitingFor, version } = await readStatusByPid(session.claudePid);
   session.status = status;
   session.waitingFor = waitingFor;
+  session.rawStatus = { status, waitingFor };
+  if (version) session.claudeVersion = version;
 }
 
 function broadcastChoicePrompt(session, prompt) {
@@ -995,9 +1129,97 @@ function broadcastChoicePrompt(session, prompt) {
 async function pollChoicePrompts() {
   const sessions = [...sessionManager.activeSessions(), ...tmuxSessionManager.activeSessions()];
   for (const session of sessions) {
-    const prompt = session.waitingFor ? await readChoicePrompt(session) : null;
-    broadcastChoicePrompt(session, prompt);
+    // "dialog open"（TUI のモーダル）でも従来どおり画面は読む（番号付きのメニューならカードで選べる）。
+    // ずれの判定は checkChoicePrompt が input needed / permission prompt のときだけ行う
+    const read = session.waitingFor ? await readChoiceScreen(session) : null;
+    const drift = read ? checkChoicePrompt({ waitingFor: session.waitingFor, read }) : null;
+    // 画面を読めなかった回は数え直さず、前回までの連続を保つ
+    if (!read || read.ok) {
+      if (choiceDriftTracker.observe(`${session.id}:choice`, drift?.signature ?? null)) {
+        reportDrift(session, drift, read.screen);
+      }
+    }
+    broadcastChoicePrompt(session, read?.prompt ?? null);
   }
+}
+
+// `/branch` で分岐したら、分岐元（from）を開き直す（同じプロセスはもう分岐先を動かしているので、
+// 分岐元を動かす・見る手段がタブから消えるため）。既定は tmux の新しい window で `claude --resume <from>` を
+// 起こして tmux タブにし、tmux が使えない・失敗したとき、分岐元がどこかで起動中のときは閲覧タブにする
+// （判定と手順は fork-parent.js の shouldOpenForkParent / createForkParentOpener）。
+// どちらも session_opened は送らずアクティブタブを奪わない（openTmuxTab / openReadonlyTab）
+const forkParentOpener = createForkParentOpener({
+  listSessions: () => allSessions(),
+  listRunning: () => listRunningSessions({ metaOnly: true }),
+  sessionCwd: async ({ claudeSessionId, projectDir }) =>
+    isValidProjectDir(projectDir) && /^[\w-]+$/.test(claudeSessionId || '')
+      ? (await readSessionSummary(join(CLAUDE_PROJECTS_DIR, projectDir, `${claudeSessionId}.jsonl`))).cwd || null
+      : null,
+  // E2E の fixture サーバーは本物の tmux を触らないよう閲覧タブに倒す（playwright.config.js が設定する）
+  resumeEnabled: process.env.CLAUDE_BRIDGE_FORK_PARENT_RESUME !== '0',
+  resolveCwd: (args) => resolveResumeCwd(args),
+  resumeInTmux: (args) => resumeInTmuxWindow(args),
+  openTmuxTab: (args) => openTmuxTab({ ...args, claudePid: null }).session,
+  openReadonlyTab: (args) => openReadonlyTab(args),
+  onChange: () => broadcastSessionList(),
+  onResumed: (pane, { claudeSessionId, cwd }) => {
+    paneSnapshot = upsertPaneSnapshot(paneSnapshot, { ...pane, claudeSessionId, cwd });
+    persistOpenTabs();
+  },
+  notifyError: (message) => broadcast({ type: 'home_error', message }),
+  log: (message) => console.error(message),
+});
+
+function openForkParentTab(bridgeId, forkedFromId, from) {
+  const file = jsonlWatcher.getTargetFile(bridgeId);
+  // 分岐先の親は複製行の forkedFrom そのもの。読み直しを待たずに入れておく（分岐元のタブが既にあっても入れ子にするため）
+  if (file && forkedFromId) forkParents.set(file, forkedFromId);
+  broadcastSessionList();
+  const child = findSession(bridgeId);
+  forkParentOpener
+    .open({
+      forkedFromId,
+      previousId: from,
+      child: child ? { name: child.name, cwd: child.cwd, type: child.type, target: child.target } : null,
+      // 分岐元は分岐先と同じ置き場にある（worktree で cwd から作るとずれるため、置き場をそのまま渡す）
+      projectDir: file ? basename(dirname(file)) : undefined,
+    })
+    .catch((e) => console.error(`fork: 分岐元 ${from} を開けませんでした:`, e.message));
+}
+
+// `/branch`・`/clear` は同じ claude プロセス（pid 不変）のまま会話の ID を新しいものへ切り替える。
+// ステータスファイルの sessionId（refreshStatuses が statusSessionId に持つ）と監視中の JSONL が
+// 食い違ったら、監視を新しい JSONL へ付け替える。対象は pid を持つ tmux / 内蔵 PTY のタブだけ
+// （閲覧タブは claude を持たない）。内蔵 PTY の Session は claudeSessionId を持たず sessions.json にも
+// 残さないので、getSessionMeta（watcher）が唯一の正になる。付け替えたら true
+function followSessionSwitches() {
+  let switched = false;
+  for (const session of [...sessionManager.activeSessions(), ...tmuxSessionManager.activeSessions()]) {
+    const current = jsonlWatcher.getSessionMeta(session.id)?.claudeSessionId || null;
+    const next = nextWatchedSessionId(current, session.statusSessionId);
+    if (!next) continue;
+    const bridgeId = session.id;
+    const from = current;
+    // 分岐（複製された元の会話が from のもの）なら、from のピンを分岐先へ写す（from は残す）。
+    // /clear の新しい会話には複製行が無いので呼ばれない
+    const onForked = (forkedFromId) => {
+      // 分岐元を開き直す（開くかどうか・tmux か閲覧かの判定は shouldOpenForkParent。分岐元が from でなければ開かない）
+      openForkParentTab(bridgeId, forkedFromId, from);
+      if (forkedFromId !== from) return;
+      try {
+        const pins = storage.copyPinsForBranch(from, next);
+        if (pins) broadcast({ type: 'pins_update', sessionId: bridgeId, pins });
+      } catch (e) {
+        console.error('pins: copy for branch failed:', e.message);
+      }
+    };
+    if (!jsonlWatcher.switchSession(bridgeId, next, { onForked })) continue;
+    console.log(`session ${session.id}: claude の会話が ${current} から ${next} へ切り替わったので監視を付け替える`);
+    // 古い ID のペインのスナップショットを残すと、次の更新までに再起動したとき古い ID が再開待ちに入る
+    paneSnapshot = removePaneSnapshot(paneSnapshot, current);
+    switched = true;
+  }
+  return switched;
 }
 
 // セッションの busy/idle/waiting を定期的に最新化し、変化があればタブと選択肢カードへ反映
@@ -1007,7 +1229,11 @@ const statusInterval = setInterval(async () => {
     tmuxSessionManager.refreshStatuses(),
     sessionManager.refreshStatuses(),
   ]);
-  if (tmuxChanged || ptyChanged) broadcastSessionList();
+  const switched = followSessionSwitches();
+  if (tmuxChanged || ptyChanged || switched) broadcastSessionList();
+  for (const session of [...sessionManager.activeSessions(), ...tmuxSessionManager.activeSessions()]) {
+    checkStatusDrift(session);
+  }
   await pollChoicePrompts();
 }, STATUS_INTERVAL);
 wss.on('close', () => clearInterval(statusInterval));
@@ -1099,13 +1325,9 @@ wss.on('connection', (ws) => {
   });
 
   sendTo(ws, { type: 'server_hello', bootId: BOOT_ID });
-  ws.send(
-    JSON.stringify({
-      type: 'session_list',
-      sessions: allSessions(),
-    }),
-  );
+  sendTo(ws, sessionListPayload());
   sendTo(ws, restorableTabsPayload());
+  sendTo(ws, { type: 'format_drift', entries: driftReporter.list() });
 
   // 直近のレート制限情報があれば接続直後に送る（次のポーリングを待たせない）
   if (lastRateLimits) {
@@ -1269,8 +1491,11 @@ wss.on('connection', (ws) => {
           });
           break;
         }
+        const keys = Array.isArray(msg.keys) ? msg.keys : [];
+        // 単一選択への回答なら送る前の画面を覚えておき、キーが効いたか（画面が変わったか）を後で確かめる
+        const before = session.waitingFor ? await readChoiceScreen(session) : null;
+        const checkKeyEffect = before?.ok && isSingleSelectAnswer({ keys, text: msg.text, prompt: before.prompt });
         try {
-          const keys = Array.isArray(msg.keys) ? msg.keys : [];
           if (keys.length > 0) await session.sendChoiceKeys(keys);
           if (msg.text) {
             await session.sendChoiceText(msg.text);
@@ -1288,7 +1513,29 @@ wss.on('connection', (ws) => {
         // 送信後は次の質問やレビュー画面に進んでいることがあるので読み直して配る
         await new Promise((r) => setTimeout(r, SCREEN_SETTLE_MS));
         await refreshSessionStatus(session);
-        broadcastChoicePrompt(session, session.waitingFor ? await readChoicePrompt(session) : null);
+        // 送信後に観測した status（待ちが一度でも解けていれば、キーは効いて次の待ちに進んだとみなす）
+        const observed = [session.rawStatus?.status ?? null];
+        let after = session.waitingFor ? await readChoiceScreen(session) : null;
+        if (checkKeyEffect && after?.ok) {
+          const effect = () =>
+            checkChoiceKeyEffect({
+              keys,
+              text: msg.text,
+              before: before.prompt,
+              after: after.prompt,
+              observedStatuses: observed,
+            });
+          if (effect()) {
+            // 描き直しが遅れているだけのことがあるので、もう一度待って読み直してから決める
+            await new Promise((r) => setTimeout(r, KEY_EFFECT_RECHECK_MS));
+            await refreshSessionStatus(session);
+            observed.push(session.rawStatus?.status ?? null);
+            after = session.waitingFor ? await readChoiceScreen(session) : null;
+            const drift = after?.ok ? effect() : null;
+            if (drift) reportDrift(session, drift, after.screen);
+          }
+        }
+        broadcastChoicePrompt(session, after?.prompt ?? null);
         broadcastSessionList();
         break;
       }
@@ -1297,6 +1544,7 @@ wss.on('connection', (ws) => {
         jsonlWatcher.stopWatching(msg.sessionId);
         sessionManager.killSession(msg.sessionId);
         lastChoicePrompts.delete(msg.sessionId);
+        forgetSessionDrift(msg.sessionId);
         broadcastSessionList();
         break;
       }
@@ -1751,6 +1999,11 @@ wss.on('connection', (ws) => {
         // tmux の `new-window -c` は存在しないディレクトリだと黙ってホームに落ちるので、
         // cwd は resolveResumeCwd で確かめてから渡す（worktree が消えていれば元リポジトリへ）。
         let resumedSession = null;
+        // /branch の分岐元を裏で tmux に起こしている最中なら、もう 1 本立てない（そちらのタブが開く）
+        if (forkParentOpener.isOpening(msg.claudeSessionId)) {
+          sendTo(ws, { type: 'home_error', message: '分岐元のセッションを tmux で再開している最中です' });
+          break;
+        }
         try {
           let cwd = msg.cwd;
           if (cwd) {
@@ -1799,6 +2052,7 @@ wss.on('connection', (ws) => {
         jsonlWatcher.stopWatching(msg.sessionId);
         tmuxSessionManager.detachSession(msg.sessionId);
         lastChoicePrompts.delete(msg.sessionId);
+        forgetSessionDrift(msg.sessionId);
         broadcastSessionList();
         break;
       }
@@ -1856,6 +2110,7 @@ wss.on('connection', (ws) => {
             jsonlWatcher.stopWatching(id);
             tmuxSessionManager.detachSession(id);
             lastChoicePrompts.delete(id);
+            forgetSessionDrift(id);
           }
           paneSnapshot = removePaneSnapshot(paneSnapshot, claudeSessionId);
           dropPending(claudeSessionId);
@@ -2022,6 +2277,7 @@ wss.on('connection', (ws) => {
             taskId: output.taskId,
             status: output.status,
             exitCode: output.exitCode,
+            killed: output.killed,
             text: output.text,
             truncated: output.truncated,
             size: output.size,
@@ -2133,6 +2389,14 @@ wss.on('connection', (ws) => {
       case 'resume_restorable_tabs': {
         // claudeSessionIds を省けば再開待ちの全件
         resumePendingTabs(sanitizeSessionIds(msg.claudeSessionIds));
+        break;
+      }
+
+      // 形式のずれの通知を閉じる。id を省けば全件（画面のサンプルは消さない）
+      case 'dismiss_format_drift': {
+        driftReporter
+          .dismiss(typeof msg.id === 'string' ? msg.id : undefined)
+          .catch((e) => console.error('Failed to dismiss format drift:', e.message));
         break;
       }
 

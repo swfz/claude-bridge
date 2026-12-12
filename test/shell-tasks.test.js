@@ -111,6 +111,22 @@ describe('listShellTasks', () => {
     assert.equal(byId.ng1.preview, 'boom');
   });
 
+  it('treats the [killed] footer as stopped, not running', async () => {
+    const { tasksDir, target } = await setupProject();
+    await writeOutput(tasksDir, 'k1', 'GET /a.html 200\n\n[killed]\n');
+
+    const [task] = await listShellTasks(target);
+    assert.equal(task.status, 'exited');
+    assert.equal(task.exitCode, null);
+    assert.equal(task.killed, true);
+    assert.equal(task.preview, 'GET /a.html 200');
+
+    const out = await readShellTaskOutput({ ...target, taskId: 'k1' });
+    assert.equal(out.status, 'exited');
+    assert.equal(out.killed, true);
+    assert.ok(!out.text.includes('[killed]'));
+  });
+
   it('ignores files that are not .output', async () => {
     const { tasksDir, target } = await setupProject();
     await writeOutput(tasksDir, 'real', 'hi\n');
@@ -840,6 +856,7 @@ describe('readShellTaskOutput (edge cases)', () => {
       taskId: 'empty2',
       status: 'running',
       exitCode: null,
+      killed: false,
       text: '',
       truncated: false,
       size: 0,

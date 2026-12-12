@@ -40,6 +40,12 @@ const PERMISSION_QUESTION_RE = /^(Do you want to|Do you want|Allow )/i;
 // 質問文を遡って集めるときに、ここに当たったら打ち切る行（会話ログを巻き込まないため）
 const QUESTION_STOP_RE = /^([●✻⏺✽·]|⎿|❯\s|>\s|╭|╰|│)/;
 
+// v2.1.340 以降の AskUserQuestion は ☐ のタブ行の代わりに `Ask · 見出し` の行を出し、
+// その下の質問文を `│` の左ガター付きで描く。☐ のタブ行の形（複数質問）でも v2.1.337 には
+// 質問文がガター付きで描かれている。どちらも見出しの行で遡りを打ち切るので会話ログは巻き込まない。
+const ASK_HEADER_RE = /^Ask · (.+)$/;
+const GUTTER_RE = /^│\s?/;
+
 // 選択肢行の間隔がこれ以上離れていたら別ブロックとみなす。
 // `5. Chat about this` のように罫線を挟んで続くケースがあるので少し緩めにする。
 const MAX_OPTION_GAP = 6;
@@ -123,7 +129,7 @@ function collectDescription(lines, from, to) {
 // 選択肢ブロックより上にある質問文（複数行ありうる）を遡って集める。
 // 戻り値の topLine / bottomLine は質問文の先頭行・末尾行（画面上の行番号）。質問が 1 行も
 // 集まらなければどちらも blockStart（選択肢ブロックの先頭行）。
-function collectQuestion(lines, blockStart) {
+function collectQuestion(lines, blockStart, { gutter = false } = {}) {
   const collected = [];
   let blanks = 0;
   let topLine = blockStart;
@@ -135,10 +141,13 @@ function collectQuestion(lines, blockStart) {
       if (collected.length > 0 && ++blanks >= 2) break;
       continue;
     }
-    if (isRule(text) || parseTabLine(lines[i]) || QUESTION_STOP_RE.test(text)) break;
-    if (FOOTER_RE.test(text)) continue;
+    if (gutter && ASK_HEADER_RE.test(text)) break;
+    const body = gutter && GUTTER_RE.test(text) ? text.replace(GUTTER_RE, '').trim() : text;
+    if (gutter && !body) continue;
+    if (isRule(body) || parseTabLine(lines[i]) || (body === text && QUESTION_STOP_RE.test(text))) break;
+    if (FOOTER_RE.test(body)) continue;
     blanks = 0;
-    collected.push(text);
+    collected.push(body);
     if (collected.length === 1) bottomLine = i;
     topLine = i;
   }
@@ -212,6 +221,11 @@ export function parseChoicePrompt(screen) {
       tabs = parsed;
       break;
     }
+    const ask = ASK_HEADER_RE.exec(lines[i].trim());
+    if (ask) {
+      tabs = { items: [{ label: ask[1].trim(), checked: false }], hasSubmit: false, canPrev: false, canNext: false };
+      break;
+    }
   }
 
   // 選択待ちの画面には必ず ❯ のカーソルが1つ乗る。フッター（"Enter to select …"）や
@@ -238,7 +252,7 @@ export function parseChoicePrompt(screen) {
   });
 
   const footer = footerLine ? footerLine.trim() : '';
-  const collected = collectQuestion(lines, block[0].line);
+  const collected = collectQuestion(lines, block[0].line, { gutter: tabs !== null });
   const kind = detectKind({ question: collected.text, tabs, footer });
   const { question, detail } =
     kind === 'permission' ? splitPermissionQuestion(lines, collected) : { question: collected.text, detail: '' };

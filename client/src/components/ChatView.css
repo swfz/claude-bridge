@@ -112,6 +112,16 @@
   font-style: normal;
 }
 
+/* 分岐の印も要約と同じく斜体にしない */
+.chat-message.branch .thinking-message-text {
+  font-style: normal;
+}
+
+.branch-from-id {
+  margin-left: 4px;
+  vertical-align: baseline;
+}
+
 .recap-label {
   margin-right: 6px;
   font-size: 11px;

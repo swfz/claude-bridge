@@ -458,10 +458,13 @@ describe('SessionManager', () => {
   it('refreshStatuses は状態の変化を反映して true を返し、変化がなければ false', async () => {
     const m = new SessionManager(fakeStorage());
     const s = m.createSession({ name: 'n', cwd: '/c' });
-    statusByPid.set(s.claudePid, { status: 'waiting', waitingFor: 'input needed' });
+    statusByPid.set(s.claudePid, { status: 'waiting', waitingFor: 'input needed', version: '2.1.340' });
     assert.equal(await m.refreshStatuses(), true);
     assert.equal(s.status, 'waiting');
     assert.equal(s.waitingFor, 'input needed');
+    // 形式のずれの判定用に、ステータスファイルの生の値とバージョンを持つ
+    assert.deepEqual(s.rawStatus, { status: 'waiting', waitingFor: 'input needed' });
+    assert.equal(s.claudeVersion, '2.1.340');
     assert.equal(await m.refreshStatuses(), false);
 
     // waitingFor だけ変わっても検知する
@@ -473,6 +476,21 @@ describe('SessionManager', () => {
     statusByPid.set(s.claudePid, { status: 'busy', waitingFor: 'permission prompt' });
     assert.equal(await m.refreshStatuses(), true);
     assert.equal(s.status, 'busy');
+  });
+
+  it('refreshStatuses はステータスファイルの sessionId を持ち、読めなかった回は前の値を保つ', async () => {
+    const m = new SessionManager(fakeStorage());
+    const s = m.createSession({ name: 'n', cwd: '/c' });
+    let sessionId = 'aaaa-1';
+    const readStatus = async () => ({ status: 'idle', waitingFor: null, sessionId });
+    await m.refreshStatuses({ readStatus });
+    assert.equal(s.statusSessionId, 'aaaa-1');
+    sessionId = 'bbbb-2';
+    await m.refreshStatuses({ readStatus });
+    assert.equal(s.statusSessionId, 'bbbb-2');
+    sessionId = null;
+    await m.refreshStatuses({ readStatus });
+    assert.equal(s.statusSessionId, 'bbbb-2');
   });
 
   it('refreshStatuses は終了したセッション（pid なし）を飛ばす', async () => {

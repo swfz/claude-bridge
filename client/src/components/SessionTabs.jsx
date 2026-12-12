@@ -22,6 +22,7 @@ import { contextPercent, formatTokens, sidebarUsageColor } from '../utils/contex
 import { shortModelName, modelTitleLine } from '../utils/modelLabel.js';
 import {
   autoGroupKeyOf,
+  forkDepthOf,
   GROUP_PALETTE_NAMES,
   GROUP_PALETTE_SIZE,
   groupColorMap,
@@ -58,6 +59,14 @@ function miniLabel(project) {
       .toUpperCase();
   }
   return String(project).slice(0, 2).toUpperCase();
+}
+
+// タブ名の title。分岐先なら分岐元（開いていればそのタブ名、無ければ ID の先頭）を添える
+function forkTitleOf(session, group) {
+  const from = session.forkedFromSessionId;
+  if (!from) return session.name;
+  const parent = group?.sessions?.find((s) => s.claudeSessionId === from);
+  return `${session.name}\n/branch の分岐先（分岐元: ${parent?.name || from.slice(0, 8)}）`;
 }
 
 // グループの色を選ぶパレット（見出しの直下に差し込む）。selected は固定した色の番号、null なら自動
@@ -419,7 +428,10 @@ export default function SessionTabs({
     const isSensitiveTab = Boolean(session.claudeSessionId && sensitiveIds?.has(session.claudeSessionId));
     // プレビューか差分を小窓（PiP）に出しているセッション。小窓は他のタブへ移っても残るので、どこから開いたかを示す
     const isPipTab = Boolean(pipSessionId) && session.id === pipSessionId;
-    const className = `tab ${session.id === activeSessionId ? 'active' : ''} ${!session.alive ? 'dead' : ''} ${hasAttention ? 'tab-attention' : ''}${dndClassOf(session)}`;
+    // `/branch` の分岐先は同じグループの分岐元の直下に一段字下げする（折りたたみ表示・畳んだグループでは字下げしない）
+    const forkDepth = !collapsed && group && !group.collapsed ? forkDepthOf(group, session) : 0;
+    const forkClass = forkDepth > 0 ? ` tab-fork tab-fork-${forkDepth}` : '';
+    const className = `tab ${session.id === activeSessionId ? 'active' : ''} ${!session.alive ? 'dead' : ''} ${hasAttention ? 'tab-attention' : ''}${forkClass}${dndClassOf(session)}`;
     const dot = statusDotOf(session, { isWaiting, hasAttention });
 
     if (collapsed) {
@@ -474,7 +486,7 @@ export default function SessionTabs({
               title="このセッションのプレビューか差分を小窓に出しています（指摘はこのセッションへ送られます）"
             />
           )}
-          <span className="tab-name" title={session.name}>
+          <span className="tab-name" title={forkTitleOf(session, group)}>
             {session.name}
           </span>
         </div>

@@ -115,12 +115,24 @@ export async function enrichPanesWithSessionMeta(panes) {
 // claudePid から最新の status / waitingFor を読む（タブの status 常時更新用）
 // waitingFor は選択肢待ちの検知に使う（"input needed" = AskUserQuestion 等、
 // "permission prompt" = ツール許可）。status が waiting でなければ null。
+// version は Claude Code のバージョン（"2.1.340"）。形式のずれ（format-drift.js）の記録に添える。
+// sessionId は今そのプロセスが書いている会話の ID。`/branch`・`/clear` は pid を変えずに新しい ID へ
+// 切り替えるので、監視中の JSONL との食い違いで付け替えを検知する（index.js の statusInterval）。
+// ファイル名に使うので `/^[\w-]+$/` に合わないものは null
+const STATUS_SESSION_ID_RE = /^[\w-]+$/;
+const EMPTY_STATUS = Object.freeze({ status: null, waitingFor: null, version: null, sessionId: null });
+
 export async function readStatusByPid(claudePid) {
-  if (claudePid == null) return { status: null, waitingFor: null };
+  if (claudePid == null) return { ...EMPTY_STATUS };
   try {
     const o = JSON.parse(await readFile(join(SESSIONS_DIR, `${claudePid}.json`), 'utf8'));
-    return { status: o.status ?? null, waitingFor: o.waitingFor ?? null };
+    return {
+      status: o.status ?? null,
+      waitingFor: o.waitingFor ?? null,
+      version: typeof o.version === 'string' ? o.version : null,
+      sessionId: typeof o.sessionId === 'string' && STATUS_SESSION_ID_RE.test(o.sessionId) ? o.sessionId : null,
+    };
   } catch {
-    return { status: null, waitingFor: null };
+    return { ...EMPTY_STATUS };
   }
 }

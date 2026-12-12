@@ -1,5 +1,5 @@
 import { watch, existsSync, readFileSync, readdirSync, statSync } from 'fs';
-import { join, basename } from 'path';
+import { join, basename, dirname } from 'path';
 import {
   CLAUDE_PROJECTS_DIR,
   cwdToProjectDir,
@@ -11,6 +11,7 @@ import {
   extractThinkingText,
   hookErrorMessage,
   awaySummaryMessage,
+  branchMessage,
   taskNotificationMessage,
   queuedAgentMessage,
   noteAgentLaunch,
@@ -18,6 +19,14 @@ import {
   extractToolUses,
   humanMessageFields,
 } from './jsonl-utils.js';
+
+// 監視中の会話 ID（watching）とステータスファイルの会話 ID（fromStatus）から、付け替え先を返す。
+// `/branch`・`/clear` は同じ claude プロセスのまま ID を切り替えるので、食い違ったらステータス側へ移す。
+// どちらかが分からない（監視先が未解決・ステータスを読めなかった）なら何もしない（null）
+export function nextWatchedSessionId(watching, fromStatus) {
+  if (!watching || !fromStatus || watching === fromStatus) return null;
+  return fromStatus;
+}
 
 export class JsonlWatcher {
   constructor() {
@@ -28,8 +37,18 @@ export class JsonlWatcher {
   // セッション開始時に呼ぶ
   // resumeSessionId / sessionId がある場合はそのファイルを直接監視
   // ない場合は cwd のプロジェクトディレクトリ内の最新ファイルを検出
-  startWatching({ bridgeSessionId, cwd, resumeSessionId, sessionId, attachExisting, fromStart, onMessage }) {
-    const projectDir = cwdToProjectDir(cwd);
+  // projectDir は JSONL の置き場が cwd から作ったものとずれる（worktree）ときの上書き。呼び出し側で検証済みのものだけ渡す
+  startWatching({
+    bridgeSessionId,
+    cwd,
+    resumeSessionId,
+    sessionId,
+    attachExisting,
+    fromStart,
+    onMessage,
+    projectDir: projectDirOverride,
+  }) {
+    const projectDir = projectDirOverride || cwdToProjectDir(cwd);
     const projectPath = join(CLAUDE_PROJECTS_DIR, projectDir);
 
     let targetFile = null;
@@ -66,6 +85,7 @@ export class JsonlWatcher {
     const state = {
       bridgeSessionId,
       cwd,
+      projectDir,
       projectPath,
       targetFile,
       linesRead,
@@ -73,6 +93,8 @@ export class JsonlWatcher {
       onMessage,
       // enqueue 済みのタスク通知の本文（後から来る同じ本文の user レコードを捨てるため）
       pendingTasks: createTaskNotificationState(),
+      // /branch の付け替え先では、元の会話から複製された（forkedFrom を持つ）レコードを配らない
+      skipForked: false,
       fsWatcher: null,
       pollTimer: null,
     };
@@ -98,8 +120,48 @@ export class JsonlWatcher {
     if (!state || !state.targetFile) return null;
     return {
       claudeSessionId: basename(state.targetFile, '.jsonl'),
-      projectDir: cwdToProjectDir(state.cwd),
+      projectDir: state.projectDir || cwdToProjectDir(state.cwd),
     };
+  }
+
+  // 監視中の JSONL のパス（分岐元の読み取り用。クライアントには出さない）。未特定なら null
+  getTargetFile(bridgeSessionId) {
+    return this.watchers.get(bridgeSessionId)?.targetFile || null;
+  }
+
+  // 同じ claude プロセスのまま会話の ID が変わった（`/branch`・`/clear`）ときに、監視先を新しい JSONL へ移す。
+  // 置き場は今の targetFile と同じディレクトリ（cwd から作り直すと worktree でずれるため）。
+  // 新しいファイルは先頭から読み、元の会話から複製された行（forkedFrom 付き）だけを配らない
+  // （行数で飛ばすと検知までに書かれた行を落とし、全部配ると会話が二重になる）。
+  // ファイルがまだ無ければ出てくるまでポーリングで待つ。付け替えたら true。
+  // onForked は複製された行（＝`/branch` の分岐。`/clear` の新しい会話には無い）を最初に読んだときに
+  // 1 度だけ forkedFrom.sessionId（元の会話の ID）を渡して呼ぶ（ピンを分岐先へ写すため）
+  switchSession(bridgeSessionId, newSessionId, { onForked } = {}) {
+    const state = this.watchers.get(bridgeSessionId);
+    if (!state || !state.targetFile) return false;
+    if (typeof newSessionId !== 'string' || !/^[\w-]+$/.test(newSessionId)) return false;
+    if (basename(state.targetFile, '.jsonl') === newSessionId) return false;
+
+    if (state.fsWatcher) state.fsWatcher.close();
+    state.fsWatcher = null;
+    if (state.pollTimer) clearInterval(state.pollTimer);
+    state.pollTimer = null;
+
+    state.targetFile = join(dirname(state.targetFile), `${newSessionId}.jsonl`);
+    state.linesRead = 0;
+    state.skipForked = true;
+    state.onForked = typeof onForked === 'function' ? onForked : null;
+    state.pendingTasks = createTaskNotificationState();
+
+    if (existsSync(state.targetFile)) {
+      this._startFileWatch(state);
+      this._readNewLines(state);
+    } else {
+      state.pollTimer = setInterval(() => {
+        this._detectNewFile(state);
+      }, 1000);
+    }
+    return true;
   }
 
   // cwd からプロジェクトディレクトリと最新セッション ID を返す
@@ -217,6 +279,15 @@ export class JsonlWatcher {
       try {
         const record = JSON.parse(line);
         noteAgentLaunch(record, state.pendingTasks);
+        // /branch の付け替え先の先頭に複製された元の会話は、チャットに既にあるので配らない
+        if (state.skipForked && record.forkedFrom) {
+          if (state.onForked) {
+            const notify = state.onForked;
+            state.onForked = null;
+            notify(record.forkedFrom.sessionId ?? null);
+          }
+          continue;
+        }
         if (record.type === 'user') {
           const text = extractTextContent(record.message);
           const task =
@@ -285,8 +356,8 @@ export class JsonlWatcher {
           if (hookError)
             state.onMessage({ type: 'chat_message', bridgeSessionId: state.bridgeSessionId, ...hookError });
         } else if (record.type === 'system') {
-          const recap = awaySummaryMessage(record);
-          if (recap) state.onMessage({ type: 'chat_message', bridgeSessionId: state.bridgeSessionId, ...recap });
+          const note = awaySummaryMessage(record) || branchMessage(record);
+          if (note) state.onMessage({ type: 'chat_message', bridgeSessionId: state.bridgeSessionId, ...note });
         } else if (record.type === 'queue-operation' && record.operation === 'enqueue' && record.content) {
           const task =
             taskNotificationMessage(record, record.content, state.pendingTasks, { queued: true }) ||

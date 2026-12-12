@@ -97,3 +97,60 @@ test('Review パネルの下書きはタブを切り替えても別セッショ�
   await expect.poll(() => saves.filter((s) => s.sessionId === A.id).at(-1)?.items?.[0]?.text).toBe('A への指摘');
   expect(saves.some((s) => s.sessionId === B.id && s.items.length > 0)).toBe(false);
 });
+
+// リグレッション: 引用付きの欄が描画された時点では、まだフォーカスが指摘欄に移っていなかった
+// （フォーカス移動が描画後の useEffect だったため）。引用が見えた直後に打ち始めると先頭の文字が欠け、
+// 上のテストが CI でときどき「の指摘」になって落ちていた。引用が DOM に入った瞬間のフォーカス先を記録して確かめる
+test('Review パネルで引用付きの欄が出た時点で、フォーカスはもうその欄にある', async ({ page }) => {
+  await setup(page);
+  await openTab(page, A);
+  await page.locator('.panel-tab', { hasText: 'Review' }).click();
+  await expect(page.locator('.review-draft-panel')).toBeVisible();
+
+  await page.evaluate(() => {
+    const { document } = globalThis;
+    const panel = document.querySelector('.review-draft-panel');
+    globalThis.__focusAtQuote = null;
+    new globalThis.MutationObserver((records, observer) => {
+      if (!panel.querySelector('.review-draft-item-quote')) return;
+      globalThis.__focusAtQuote = document.activeElement?.className ?? null;
+      observer.disconnect();
+    }).observe(panel, { childList: true, subtree: true });
+  });
+
+  await page.locator('.input-textarea').focus();
+  await page.keyboard.press('Alt+r');
+  await page.keyboard.press('1');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.review-draft-panel .review-draft-item-quote')).toContainText('A の応答');
+  expect(await page.evaluate(() => globalThis.__focusAtQuote)).toContain('review-draft-item-input');
+});
+
+// リグレッション: Review パネルを開いた直後、空の指摘欄が別の欄（id 違い）に作り直されていた。
+// その間に打った文字は捨てた方の欄に入って消え、diff-review.spec.js の「パネルの下書き」が CI でときどき空になっていた。
+// 開いた時点の欄が、get_review の空応答を受けた後もそのまま残ることを確かめる
+test('Review パネルを開いた直後の空欄は、サーバーの空応答を受けても作り直さない', async ({ page }) => {
+  const { socket } = await setup(page);
+  await openTab(page, A);
+
+  await page.evaluate(() => {
+    const { document } = globalThis;
+    globalThis.__firstReviewInput = null;
+    new globalThis.MutationObserver((records, observer) => {
+      const input = document.querySelector('.review-draft-item-input');
+      if (!input) return;
+      globalThis.__firstReviewInput = input;
+      observer.disconnect();
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.locator('.panel-tab', { hasText: 'Review' }).click();
+  const input = page.locator('.review-draft-item-input');
+  await expect(input).toHaveCount(1);
+  // マウント時の初回実行に加えて、get_review の空応答も届けてから比べる
+  socket.send(JSON.stringify({ type: 'review_update', sessionId: A.id, items: [] }));
+  await page.evaluate(
+    () => new Promise((r) => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(r))),
+  );
+  await expect(input).toHaveCount(1);
+  expect(await input.evaluate((el) => el === globalThis.__firstReviewInput)).toBe(true);
+});

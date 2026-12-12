@@ -205,6 +205,18 @@ export function awaySummaryMessage(record) {
   return { role: 'recap', content, uuid: record.uuid, timestamp: record.timestamp || '' };
 }
 
+// `/branch` の実行記録（`system` の `local_command`。`commandRun.command === 'branch'` の stdout 側）を
+// チャットの薄い 1 行にする。stdout の「Back to the original: /resume <元の ID>」から元の ID を拾う
+// （拾えなければ null のまま出す）。他のコマンドの local_command は出さない
+const BRANCH_FROM_RE = /\/resume\s+([\w-]+)/;
+export function branchMessage(record) {
+  if (record?.type !== 'system' || record.subtype !== 'local_command') return null;
+  if (record.commandRun?.command !== 'branch') return null;
+  const content = typeof record.content === 'string' ? record.content : '';
+  const fromSessionId = content.match(BRANCH_FROM_RE)?.[1] || null;
+  return { role: 'branch', content: '', fromSessionId, uuid: record.uuid, timestamp: record.timestamp || '' };
+}
+
 export function hookErrorMessage(record) {
   const hook = extractHookError(record);
   if (!hook) return null;

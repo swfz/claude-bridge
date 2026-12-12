@@ -286,6 +286,23 @@ test.describe('差分ドロワーのコミット・ターン', () => {
     ]);
   });
 
+  // リグレッション: 読み込み中はメタ行（件数・ルート）が空になり、ヘッダが 68px → 61px に縮んで
+  // 右側の範囲・取り直す・送信が上下に動いていた（CI で応答より先に測ったときに落ちていた）
+  test('読み込み中もヘッダの高さと要素の位置は変わらない', async ({ page }) => {
+    const { drawer, held, state } = await openDrawer(page);
+    const before = await headerRects(drawer);
+    state.hold = true;
+    await drawer.locator('.diff-scope-btn', { hasText: 'ターン' }).click();
+    await expect.poll(() => held.length).toBe(1);
+    await expect(drawer.locator('.diff-drawer-empty')).toHaveText('読み込み中...');
+    await expect(drawer.locator('.diff-drawer-summary')).toHaveCount(0);
+    expect(await headerRects(drawer)).toEqual(before);
+    held.shift().respond();
+    await expect(drawer.locator('.diff-ref-select')).toHaveValue('3');
+    await expect(drawer.locator('.diff-drawer-summary')).toHaveCount(1);
+    expect(await headerRects(drawer)).toEqual(before);
+  });
+
   test('読み込み中に切り替えると、遅れて届いた古い応答は捨てる', async ({ page }) => {
     const { drawer, held, state, socket } = await openDrawer(page);
     // 作業ツリーに指摘を 1 件書いておく

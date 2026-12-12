@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { TbFile, TbPlus, TbX } from 'react-icons/tb';
 import { isConfirmShortcut, isDeleteItemShortcut, isSubmitAllShortcut } from '../utils/keys.js';
 import { isBlockingDrawerOpen } from '../utils/drawers.js';
@@ -24,9 +24,15 @@ export default function ReviewDraftPanel({ items, incomingAnchor, readonly, onSa
   const startX = useRef(0);
   const startWidth = useRef(0);
 
+  // サーバー由来が空なら、いまの空欄をそのまま使う。作り直すと欄の id（＝ textarea）が替わり、
+  // 開いた直後（マウント時の初回実行・get_review の空応答）に打った文字が捨てた方の欄に入って消える
   useEffect(() => {
     if (touched.current) return;
-    setDraft(items.length ? items : [newItem()]);
+    setDraft((prev) => {
+      if (items.length) return items;
+      const [only] = prev;
+      return prev.length === 1 && !(only.text || '').trim() && !only.anchor ? prev : [newItem()];
+    });
   }, [items]);
 
   const persist = useCallback(
@@ -91,9 +97,11 @@ export default function ReviewDraftPanel({ items, incomingAnchor, readonly, onSa
     }
   }, [incomingAnchor]);
 
-  // 既にある欄に引用が付いた場合は autoFocus（マウント時のみ）では効かないので、明示的に移す
+  // 既にある欄に引用が付いた場合は autoFocus（マウント時のみ）では効かないので、明示的に移す。
+  // 描画より前に移す（useLayoutEffect）。useEffect だと引用が画面に出てからフォーカスが移るまでに
+  // 間があり、その間に打った先頭の文字が指摘欄に入らず欠けていた
   const inputRefs = useRef(new Map());
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (focusId) inputRefs.current.get(focusId)?.focus();
   }, [focusId]);
 

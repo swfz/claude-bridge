@@ -45,6 +45,9 @@ function stripAnsi(text) {
 // バックグラウンド実行の Bash は終了時にこのフッター行が追記されてファイルが残る。
 // 前景の Bash は終了するとファイルごと消えるので、フッターが無い＝実行中とみなせる。
 const EXIT_FOOTER_RE = /^\[exited with code (-?\d+)\]$/;
+// TaskStop・セッション終了などで止められたものは exit コードの代わりにこのフッターが付く。
+// 拾わないと永久に running のチップ（回転アイコン）として残る
+const KILLED_FOOTER_RE = /^\[killed\]$/;
 
 // 出力ファイルの末尾だけを読むためのバイト数。status 判定にはフッター 1 行あれば足りるが、
 // preview（末尾の非空行）が途中で切れないよう少し多めに取る（全文は読まない）。
@@ -79,13 +82,18 @@ function splitExitFooter(text) {
   let last = lines.length - 1;
   while (last >= 0 && lines[last].trim() === '') last--;
   if (last >= 0) {
-    const m = EXIT_FOOTER_RE.exec(lines[last].trim());
+    const footer = lines[last].trim();
+    const m = EXIT_FOOTER_RE.exec(footer);
     if (m) {
       lines.splice(last, 1);
-      return { body: lines.join('\n'), status: 'exited', exitCode: Number(m[1]) };
+      return { body: lines.join('\n'), status: 'exited', exitCode: Number(m[1]), killed: false };
+    }
+    if (KILLED_FOOTER_RE.test(footer)) {
+      lines.splice(last, 1);
+      return { body: lines.join('\n'), status: 'exited', exitCode: null, killed: true };
     }
   }
-  return { body: text, status: 'running', exitCode: null };
+  return { body: text, status: 'running', exitCode: null, killed: false };
 }
 
 // フッターを除いた末尾の非空行 1 行（チップに出す 1 行サマリ）
@@ -105,11 +113,11 @@ async function readTailInfo(filePath, size) {
   try {
     ({ text: raw, truncated } = await readTail(filePath, size, TAIL_BYTES));
   } catch {
-    return { status: 'running', exitCode: null, preview: '' };
+    return { status: 'running', exitCode: null, killed: false, preview: '' };
   }
   if (truncated) raw = dropPartialFirstLine(raw);
-  const { body, status, exitCode } = splitExitFooter(stripAnsi(raw));
-  return { status, exitCode, preview: lastNonEmptyLine(body) };
+  const { body, status, exitCode, killed } = splitExitFooter(stripAnsi(raw));
+  return { status, exitCode, killed, preview: lastNonEmptyLine(body) };
 }
 
 // 親 JSONL から拾った Bash の tool_use / tool_result（jsonlPath -> entry）。
@@ -270,13 +278,14 @@ export async function listShellTasks({
     // 永久に running のチップになる（サブエージェントは subagent-tasks.js 側で一覧に出る）
     if (!st.isFile()) continue;
 
-    const { status, exitCode, preview } = await readTailInfo(join(dir, file), st.size);
+    const { status, exitCode, killed, preview } = await readTailInfo(join(dir, file), st.size);
     // birthtime は取れないファイルシステムがあるので、その場合は mtime で代用する
     const born = st.birthtimeMs > 0 ? st.birthtime : st.mtime;
     tasks.push({
       taskId,
       status,
       exitCode,
+      killed,
       size: st.size,
       updatedAt: st.mtime.toISOString(),
       startedAt: born.toISOString(),
@@ -360,6 +369,6 @@ export async function readShellTaskOutput({
   }
   if (truncated) raw = dropPartialFirstLine(raw);
 
-  const { body, status, exitCode } = splitExitFooter(stripAnsi(raw));
-  return { taskId, status, exitCode, text: body, truncated, size: st.size };
+  const { body, status, exitCode, killed } = splitExitFooter(stripAnsi(raw));
+  return { taskId, status, exitCode, killed, text: body, truncated, size: st.size };
 }
