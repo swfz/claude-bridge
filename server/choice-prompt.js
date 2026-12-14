@@ -44,6 +44,9 @@ const QUESTION_STOP_RE = /^([●✻⏺✽·]|⎿|❯\s|>\s|╭|╰|│)/;
 // その下の質問文を `│` の左ガター付きで描く。☐ のタブ行の形（複数質問）でも v2.1.337 には
 // 質問文がガター付きで描かれている。どちらも見出しの行で遡りを打ち切るので会話ログは巻き込まない。
 const ASK_HEADER_RE = /^Ask · (.+)$/;
+// v2.1.346 の複数質問は `Ask  見せ方   作業の範囲   Submit` のように、2 文字以上の空白区切りで
+// 見出しを並べた行を出す（☐ も · も無く、今のタブは色でしか分からない）。
+const ASK_TABS_RE = /^Ask\s{2,}(.+)$/;
 const GUTTER_RE = /^│\s?/;
 
 // 選択肢行の間隔がこれ以上離れていたら別ブロックとみなす。
@@ -79,6 +82,31 @@ function parseTabLine(line) {
     hasSubmit: /✔\s*Submit/.test(text),
     canPrev: text.startsWith('←'),
     canNext: text.endsWith('→'),
+  };
+}
+
+// `Ask · 見出し` / `Ask  見出し1   見出し2   Submit` の見出し行を tabs の形にする。
+// 今どの質問か・前後へ移れるかは文字からは分からないので checked / canPrev / canNext は false。
+function parseAskHeader(line) {
+  const text = line.trim();
+  const single = ASK_HEADER_RE.exec(text);
+  if (single) {
+    return { items: [{ label: single[1].trim(), checked: false }], hasSubmit: false, canPrev: false, canNext: false };
+  }
+  const multi = ASK_TABS_RE.exec(text);
+  if (!multi) return null;
+  const labels = multi[1]
+    .split(/\s{2,}/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const hasSubmit = labels[labels.length - 1] === 'Submit';
+  if (hasSubmit) labels.pop();
+  if (labels.length === 0) return null;
+  return {
+    items: labels.map((label) => ({ label, checked: false })),
+    hasSubmit,
+    canPrev: false,
+    canNext: false,
   };
 }
 
@@ -141,7 +169,7 @@ function collectQuestion(lines, blockStart, { gutter = false } = {}) {
       if (collected.length > 0 && ++blanks >= 2) break;
       continue;
     }
-    if (gutter && ASK_HEADER_RE.test(text)) break;
+    if (gutter && parseAskHeader(text)) break;
     const body = gutter && GUTTER_RE.test(text) ? text.replace(GUTTER_RE, '').trim() : text;
     if (gutter && !body) continue;
     if (isRule(body) || parseTabLine(lines[i]) || (body === text && QUESTION_STOP_RE.test(text))) break;
@@ -221,9 +249,9 @@ export function parseChoicePrompt(screen) {
       tabs = parsed;
       break;
     }
-    const ask = ASK_HEADER_RE.exec(lines[i].trim());
+    const ask = parseAskHeader(lines[i]);
     if (ask) {
-      tabs = { items: [{ label: ask[1].trim(), checked: false }], hasSubmit: false, canPrev: false, canNext: false };
+      tabs = ask;
       break;
     }
   }
