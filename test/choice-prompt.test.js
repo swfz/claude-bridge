@@ -850,3 +850,48 @@ describe('parseChoicePrompt: ☐ のタブ行＋│ ガターの質問（v2.1.33
     assert.equal(p.options.length, 4);
   });
 });
+
+// v2.1.346 の複数質問: `Ask  見出し1   見出し2   Submit`（☐ も · も無い）の見出し行＋`│` ガターの質問文
+const ASK_TABS_GUTTER = `
+❯ 一覧に並び替えを付けたい
+
+  Ran 3 shell commands
+
+● Advising using Fable 5.2
+  ⎿  ✔ Advisor has reviewed the conversation and will apply the feedback
+
+
+${RULE}
+  Ask  並べ方   対象   Submit
+
+  │ 一覧の並び替えはどちらの方式がいいですか？（今は作成日の新しい順です）
+  ❯ 1. 見出しのクリック (Recommended)
+       列の見出しを押すたびに昇順・降順を切り替える
+    2. プルダウン
+       一覧の上に並び順のプルダウンを置く
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+`;
+
+describe('parseChoicePrompt: Ask の見出し並び＋│ ガターの質問（v2.1.346）', () => {
+  it('見出しを tabs にし、ガターを剥がして質問文を取る', () => {
+    const p = parseChoicePrompt(ASK_TABS_GUTTER);
+    assert.equal(p.kind, 'question');
+    assert.equal(p.question, '一覧の並び替えはどちらの方式がいいですか？（今は作成日の新しい順です）');
+    assert.deepEqual(
+      p.tabs.items.map((t) => t.label),
+      ['並べ方', '対象'],
+    );
+    assert.equal(p.tabs.hasSubmit, true);
+    assert.equal(p.tabs.canNext, false);
+    assert.equal(p.options.length, 3);
+    assert.equal(p.options[0].description, '列の見出しを押すたびに昇順・降順を切り替える');
+    assert.equal(p.options[2].freeText, true);
+  });
+
+  it('Ask の後ろに 1 つ空白で文が続くだけの行は見出しとみなさない', () => {
+    const p = parseChoicePrompt(ASK_TABS_GUTTER.replace('  Ask  並べ方   対象   Submit\n', '  Ask me later\n'));
+    assert.equal(p.tabs, null);
+  });
+});
