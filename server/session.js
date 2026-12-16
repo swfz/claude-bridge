@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto';
 import xtermHeadless from '@xterm/headless';
 import { readStatusByPid } from './claude-session-meta.js';
 import { assertValidChoiceKeys, sanitizeChoiceText, toPtySequence, CHOICE_KEY_DELAY_MS } from './choice-keys.js';
+import { parseBtwOverlay, createBtwEscapeGuard, closeBtwOverlayBeforeInput } from './btw-overlay.js';
 
 const { Terminal } = xtermHeadless;
 
@@ -11,6 +12,10 @@ const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 40;
 // 本文を書いてから確定用 Enter を送るまでの間隔
 const ENTER_DELAY_MS = 120;
+// /btw のオーバーレイを閉じてから入力欄が戻るまでの待ち
+const BTW_CLOSE_DELAY_MS = 300;
+// ブリッジが Escape を送ってから次の Escape を送らない間（閉じる遅延＋描き直しの猶予）
+const BTW_ESCAPE_COOLDOWN_MS = 1_000;
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -28,6 +33,10 @@ export class Session {
     this._outputCallbacks = [];
     this._exitCallbacks = [];
     this._process = null;
+    // write と /btw の操作を直列にする鎖（画面の判定と送信を入れ違わせない）
+    this._writeChain = Promise.resolve();
+    // /btw のオーバーレイを閉じる Escape の連打よけ
+    this._btwEscapeGuard = createBtwEscapeGuard({ cooldownMs: BTW_ESCAPE_COOLDOWN_MS });
     this._outputBuffer = [];
     this._outputBufferSize = 0;
     this._maxBufferSize = 1024 * 1024; // 1MB
@@ -71,7 +80,40 @@ export class Session {
     });
   }
 
+  // 鎖の後ろに処理を並べる。失敗しても鎖を reject のまま残さない（以後の write が届かなくなるため）
+  _enqueue(fn) {
+    const result = this._writeChain.then(fn);
+    this._writeChain = result.catch((e) => console.error(`Session ${this.id}: write failed:`, e.message));
+    return result;
+  }
+
+  // 本文を送る。/btw のオーバーレイが開いたままだと普通の文字は捨てられ、c / f / x / tab は
+  // ホットキーとして食われるので、送る直前に画面を読み（ヘッドレス端末の未処理の書き込みも反映してから）、
+  // 開いていれば閉じたのを確かめてから送る（closeBtwOverlayBeforeInput。閉じられなければ送らない）
   write(text) {
+    if (!this._process) return Promise.resolve();
+    // 呼び出し側は待たずに投げっぱなしにするので、失敗は鎖の中でログに出して reject させない
+    return this._enqueue(async () => {
+      const { state } = await closeBtwOverlayBeforeInput({
+        screen: await this.getScreenText(),
+        readScreen: () => this.getScreenText(),
+        sendEscape: () => this._process?.write(toPtySequence('Escape')),
+        guard: this._btwEscapeGuard,
+        closeDelayMs: BTW_CLOSE_DELAY_MS,
+        sleep: delay,
+      });
+      if (state === 'stuck') {
+        // 開いたままのオーバーレイに本文を入れると c / f / x / tab がホットキーとして効くので送らない
+        console.error(`Session ${this.id}: /btw のオーバーレイを閉じられなかったので、本文は送らずに捨てます`);
+        return;
+      }
+      if (state === 'closed') console.log(`Session ${this.id}: /btw のオーバーレイが開いていたので閉じてから送ります`);
+      await this._writeNow(text);
+    }).catch(() => {});
+  }
+
+  // 本文と確定用の Enter を送る。Enter まで送り終えてから resolve する（続く write と入れ違わないように）
+  async _writeNow(text) {
     if (!this._process) return;
     // \n → \r に変換して PTY に送る
     const body = text.replace(/\n/g, '\r');
@@ -83,7 +125,21 @@ export class Session {
     // 本文と末尾の改行を一度に書くと Claude Code の TUI が「複数行入力の改行」と扱って
     // 送信されないため、確定用の Enter だけ少し遅らせて送る（tmux 側も send-keys を分けている）
     this._process.write(m[1]);
-    setTimeout(() => this._process?.write('\r'), ENTER_DELAY_MS);
+    await delay(ENTER_DELAY_MS);
+    this._process?.write('\r');
+  }
+
+  // /btw のオーバーレイの操作（閉じる・スクロール）。write と同じ鎖に載せ、画面の判定と送信を鎖の中で行う。
+  // 戻り値: { open: 送る直前にオーバーレイが開いていたか, sent: 送ったか }
+  sendBtwKeys(keys) {
+    const list = assertValidChoiceKeys(keys);
+    return this._enqueue(async () => {
+      if (!this._process || !parseBtwOverlay(await this.getScreenText())) return { open: false, sent: false };
+      const toSend = list.filter((k) => k !== 'Escape' || this._btwEscapeGuard.tryEscape());
+      if (toSend.length === 0) return { open: true, sent: false };
+      await this.sendChoiceKeys(toSend);
+      return { open: true, sent: true };
+    });
   }
 
   // 選択肢プロンプトの操作。write と違い改行を足さないので数字キー1つを送れる
