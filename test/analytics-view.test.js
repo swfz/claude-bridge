@@ -8,6 +8,7 @@ import {
   longTurnsOf,
   modelRows,
   projectBusy,
+  weekHeatLevel,
 } from '../client/src/utils/analytics.js';
 import { openSessionTarget } from '../client/src/utils/openSession.js';
 
@@ -108,6 +109,16 @@ describe('modelRows / longTurnsOf', () => {
   it('その週に始まったものだけ返す', () => {
     const turns = [{ startMs: MONDAY - 1 }, { startMs: MONDAY }, { startMs: MONDAY + 7 * 86400000 }];
     assert.deepEqual(longTurnsOf(turns, MONDAY), [turns[1]]);
+  });
+});
+
+describe('weekHeatLevel', () => {
+  it('最大の週に対する割合を 4 等分し、0・未取得・最大が 0 のときは 0 にする', () => {
+    assert.deepEqual(
+      [0, 1, 25, 26, 50, 75, 76, 100].map((v) => weekHeatLevel(v, 100)),
+      [0, 1, 1, 2, 2, 3, 4, 4],
+    );
+    assert.deepEqual([weekHeatLevel(null, 100), weekHeatLevel(undefined, 100), weekHeatLevel(0, 0)], [0, 0, 0]);
   });
 });
 

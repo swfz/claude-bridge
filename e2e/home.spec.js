@@ -242,6 +242,15 @@ test.describe('ホーム画面', () => {
     await page.getByRole('button', { name: 'Analytics' }).click();
     const activity = page.locator('.analytics-view');
 
+    // 上段は 4 指標 × 12 週のヒートマップ。マスを押すとその週に切り替わる
+    await expect(activity.locator('.analytics-heat-cell')).toHaveCount(48);
+    const longTurns = activity.locator('.analytics-heat-row[data-metric="longTurns"] .analytics-heat-cell');
+    await expect(longTurns.last()).toHaveClass(/selected/);
+    await longTurns.nth(10).click();
+    await expect(longTurns.nth(10)).toHaveClass(/selected/);
+    await expect(activity.locator('.analytics-range')).toContainText('2026/8/3');
+    await longTurns.last().click();
+
     // 1 週間 = 7 列
     await expect(activity.locator('.cal-day')).toHaveCount(7);
 
