@@ -1,8 +1,27 @@
 /* Analytics 画面。区切りは余白と罫線だけで、色は量（--heat-*）とディレクトリの識別にだけ使う */
+/* この画面の量の色は、デザインシステム shell の決まり（量は 1 色の濃淡、色は series-1 のピンク、
+   ピンクの地の文字は seg-fg の太字）に合わせる。ホームの草（緑）とは別に持つ */
 .analytics-view {
+  --heat-0: #232d3a;
+  --heat-1: #55233f;
+  --heat-2: #8a2f5a;
+  --heat-3: #bd3a70;
+  --heat-4: #f0508a;
+  --heat-ink-3: #ffffff;
+  --heat-ink-4: #17202a;
   height: 100%;
   overflow-y: auto;
   padding: 20px 24px 40px;
+}
+
+body.light-mode .analytics-view {
+  --heat-0: #ebedf0;
+  --heat-1: #fbd9e4;
+  --heat-2: #f5aec6;
+  --heat-3: #ec7aa1;
+  --heat-4: #e23f7a;
+  --heat-ink-3: var(--text-primary);
+  --heat-ink-4: #0d1116;
 }
 
 .analytics-header {
@@ -40,72 +59,95 @@
   min-height: 202px;
 }
 
-/* 12 週の推移。段ごとに自分の最大値に対する線形で、同じ週が縦に揃う */
-.analytics-trend-row {
+/* 指標 × 12 週のヒートマップ。同じ週が縦に揃う。未取得でもマスの大きさは変わらない */
+.analytics-heat {
   display: grid;
-  grid-template-columns: 72px repeat(12, minmax(0, 1fr));
-  column-gap: 4px;
+  row-gap: 3px;
 }
 
-.analytics-trend-label {
-  align-self: end;
-  padding-bottom: 4px;
+.analytics-heat-row {
+  display: grid;
+  grid-template-columns: 128px repeat(12, minmax(0, 1fr));
+  column-gap: 3px;
+}
+
+.analytics-heat-label {
+  align-self: center;
   font-size: 11px;
+  white-space: nowrap;
   color: var(--text-secondary);
 }
 
-.analytics-trend-slot {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  padding: 4px 4px 2px;
-  border: none;
-  background: none;
-  cursor: pointer;
-}
-
-.analytics-trend-slot:hover,
-.analytics-trend-slot.selected {
-  background: var(--bg-surface);
-}
-
-.analytics-trend-value {
-  height: 14px;
+.analytics-heat-week {
+  height: 18px;
   overflow: hidden;
   font-size: 10px;
-  line-height: 14px;
+  line-height: 18px;
   text-align: center;
   white-space: nowrap;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
-.analytics-trend-slot.selected .analytics-trend-value,
-.analytics-trend-week.selected {
+.analytics-heat-week.selected {
+  font-weight: 600;
   color: var(--text-primary);
 }
 
-.analytics-trend-track {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  height: 36px;
-  border-bottom: 1px solid var(--border);
-}
-
-.analytics-trend-bar {
-  width: 100%;
-  max-width: 36px;
-  border-radius: 2px 2px 0 0;
-  background: var(--heat-3);
-}
-
-.analytics-trend-week {
-  padding-top: 4px;
-  font-size: 10px;
-  text-align: center;
+.analytics-heat-partial {
+  font-weight: 400;
   color: var(--text-secondary);
+}
+
+.analytics-heat-cell {
+  height: 26px;
+  min-width: 0;
+  padding: 0 2px;
+  overflow: hidden;
+  border: none;
+  border-radius: 3px;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 26px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.analytics-heat-cell.level-0 {
+  background: var(--heat-0);
+}
+
+.analytics-heat-cell.level-1 {
+  background: var(--heat-1);
+}
+
+.analytics-heat-cell.level-2 {
+  background: var(--heat-2);
+}
+
+/* 濃い 2 段階は本文色だと読めないので、文字色を段階ごとに決める */
+.analytics-heat-cell.level-3 {
+  background: var(--heat-3);
+  font-weight: 600;
+  color: var(--heat-ink-3);
+}
+
+.analytics-heat-cell.level-4 {
+  background: var(--heat-4);
+  font-weight: 600;
+  color: var(--heat-ink-4);
+}
+
+.analytics-heat-cell:hover {
+  outline: 1px solid var(--text-secondary);
+}
+
+.analytics-heat-cell.selected {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -1px;
 }
 
 .analytics-tiles {
@@ -189,7 +231,7 @@
   display: block;
   height: 100%;
   border-radius: 2px;
-  background: var(--heat-3);
+  background: var(--heat-4);
 }
 
 .analytics-bar-value {

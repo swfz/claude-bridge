@@ -3,6 +3,7 @@ import { TbRefresh } from 'react-icons/tb';
 import {
   STRETCH_LABELS,
   STRETCH_TITLE,
+  weekHeatLevel,
   buildWeekRows,
   formatShare,
   formatStartedAt,
@@ -29,32 +30,36 @@ import './AnalyticsView.css';
 
 const orDash = (format) => (value) => (value === null || value === undefined ? '—' : format(value));
 
-// 12 週の推移に並べる指標
+const ACTIVE = { key: 'activeMs', label: 'AI 稼働', format: orDash(formatDuration), title: ACTIVE_TIME_TITLE };
+const PRS = {
+  key: 'prs',
+  label: 'PR',
+  format: orDash(formatCount),
+  title: 'セッションに出てきた PR の数（同じ PR は最初の週に 1 回）',
+};
+const TOKENS = {
+  key: 'tokens',
+  label: 'トークン',
+  format: orDash(formatTokens),
+  title: 'キャッシュの読み書きを含む合計。advisor は含まない',
+};
+
+// 12 週のヒートマップに並べる指標。この画面の主役（長く任せられたか）を先頭に置く
 const TRENDS = [
-  { key: 'activeMs', label: 'AI 稼働', format: orDash(formatDuration), title: ACTIVE_TIME_TITLE },
   {
     key: 'longTurns',
-    label: '15 分以上',
+    label: '15 分以上の指示（回）',
     format: orDash(formatCount),
     title: `15 分以上動き続けた指示の数\n${STRETCH_TITLE}`,
   },
-  {
-    key: 'prs',
-    label: 'PR',
-    format: orDash(formatCount),
-    title: 'セッションに出てきた PR の数（同じ PR は最初の週に 1 回）',
-  },
-  {
-    key: 'tokens',
-    label: 'トークン',
-    format: orDash(formatTokens),
-    title: 'キャッシュの読み書きを含む合計。advisor は含まない',
-  },
+  ACTIVE,
+  { ...PRS, label: 'PR（件）' },
+  TOKENS,
 ];
 
 // 選んだ週の数字。前の週の値を添える
 const TILES = [
-  TRENDS[0],
+  ACTIVE,
   {
     key: 'longShare',
     label: '15 分以上走れた指示',
@@ -64,24 +69,38 @@ const TILES = [
   { key: 'medianMs', label: '1 指示の連続稼働', format: formatStretch, title: `中央値\n${STRETCH_TITLE}` },
   { key: 'turns', label: '指示', format: orDash(formatCount), title: '対話で出した指示の数（claude -p は含めない）' },
   { key: 'headlessTurns', label: 'claude -p', format: orDash(formatCount), title: '定期実行などの非対話で動いた回数' },
-  TRENDS[2],
+  PRS,
   {
     key: 'commits',
     label: 'コミット',
     format: orDash(formatCount),
     title: '成功した git commit の数（--amend は除く）',
   },
-  TRENDS[3],
+  TOKENS,
 ];
 
-function TrendRows({ rows, weekStartMs, onSelectWeek }) {
+// 指標 × 週のヒートマップ。単位が違うので、濃さは行（指標）ごとに最大の週を基準にする
+function WeekHeatmap({ rows, weekStartMs, thisWeek, onSelectWeek }) {
+  const selected = (row) => (row.startMs === weekStartMs ? ' selected' : '');
   return (
-    <div className="analytics-trends">
+    <div className="analytics-heat">
+      <div className="analytics-heat-row">
+        <span />
+        {rows.map((row) => (
+          <span key={row.key} className={`analytics-heat-week${selected(row)}`}>
+            {formatStartedAt(row.startMs).split(' ')[0]}
+            {row.startMs === thisWeek && <span className="analytics-heat-partial"> 途中</span>}
+          </span>
+        ))}
+      </div>
       {TRENDS.map((trend) => {
         const max = Math.max(0, ...rows.map((row) => row[trend.key] || 0));
         return (
-          <div key={trend.key} className="analytics-trend-row" data-metric={trend.key}>
-            <span className="analytics-trend-label" title={trend.title}>
+          <div key={trend.key} className="analytics-heat-row" data-metric={trend.key}>
+            <span
+              className="analytics-heat-label"
+              title={`${trend.title}\n色の濃さは、この行で最大の週（${trend.format(max || null)}）を基準にした 5 段階`}
+            >
               {trend.label}
             </span>
             {rows.map((row) => (
@@ -89,30 +108,16 @@ function TrendRows({ rows, weekStartMs, onSelectWeek }) {
                 key={row.key}
                 type="button"
                 tabIndex={-1}
-                className={`analytics-trend-slot${row.startMs === weekStartMs ? ' selected' : ''}`}
-                title={`${formatWeekRange(row.startMs)}\n${trend.label} ${trend.format(row[trend.key])}`}
+                className={`analytics-heat-cell level-${weekHeatLevel(row[trend.key], max)}${selected(row)}`}
+                title={`${formatWeekRange(row.startMs)}${row.startMs === thisWeek ? '（途中）' : ''}\n${trend.label} ${trend.format(row[trend.key])}`}
                 onClick={() => onSelectWeek(row.startMs)}
               >
-                <span className="analytics-trend-value">{trend.format(row[trend.key])}</span>
-                <span className="analytics-trend-track">
-                  <span
-                    className="analytics-trend-bar"
-                    style={{ height: `${barRatio(row[trend.key] || 0, max) * 100}%` }}
-                  />
-                </span>
+                {trend.format(row[trend.key])}
               </button>
             ))}
           </div>
         );
       })}
-      <div className="analytics-trend-row">
-        <span />
-        {rows.map((row) => (
-          <span key={row.key} className={`analytics-trend-week${row.startMs === weekStartMs ? ' selected' : ''}`}>
-            {formatStartedAt(row.startMs).split(' ')[0]}
-          </span>
-        ))}
-      </div>
     </div>
   );
 }
@@ -143,7 +148,7 @@ function BarList({ title, hint, items, format, empty }) {
 }
 
 // Analytics 画面。稼働の振り返りが主役で、見る週を 1 つ選ぶと数字・カレンダー・内訳がその週に揃う。
-// 週は推移の棒のクリックか、見出しの ◀ ▶ で選ぶ（その場限りなので保存しない）
+// 週はヒートマップのマスのクリックか、見出しの ◀ ▶ で選ぶ（その場限りなので保存しない）
 export default function AnalyticsView({
   analytics,
   analyticsLoading,
@@ -278,7 +283,7 @@ export default function AnalyticsView({
         </div>
       )}
 
-      <TrendRows rows={rows} weekStartMs={weekStartMs} onSelectWeek={setWeekStartMs} />
+      <WeekHeatmap rows={rows} weekStartMs={weekStartMs} thisWeek={thisWeek} onSelectWeek={setWeekStartMs} />
 
       <div className="analytics-tiles">
         {TILES.map((tile) => (

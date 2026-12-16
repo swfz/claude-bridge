@@ -52,6 +52,12 @@ function dateMs(date) {
   return new Date(y, m - 1, d).getTime();
 }
 
+// ヒートマップの濃さ（0〜4）。その指標で最大の週に対する割合を 4 等分し、0 と未取得は 0 にする
+export function weekHeatLevel(value, max) {
+  if (!value || value < 0 || !max) return 0;
+  return Math.min(4, Math.ceil((value / max) * 4));
+}
+
 export const formatShare = (ratio) => (ratio === null || ratio === undefined ? '—' : `${(ratio * 100).toFixed(1)}%`);
 
 // 連続稼働時間。短いものが多いので 1 時間未満は分の小数まで出す
