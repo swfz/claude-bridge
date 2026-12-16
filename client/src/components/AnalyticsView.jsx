@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TbRefresh } from 'react-icons/tb';
 import {
   APPROVAL_TITLE,
+  BUSY_PARTS,
+  BUSY_PARTS_TITLE,
   LAUNCHES,
   PERIOD_PRESETS,
   STRETCH_LABELS,
@@ -23,6 +25,7 @@ import {
   projectOptions,
   shiftPeriod,
   skillRows,
+  sumBusyParts,
   summarizePeriod,
   weekHeatLevel,
   weeksPeriod,
@@ -283,6 +286,30 @@ const SKILL_LEGEND = (
   </>
 );
 
+// AI 稼働の内訳の凡例。期間の合計を添える
+function BusyLegend({ items }) {
+  const total = sumBusyParts(items);
+  return BUSY_PARTS.map(({ key, label }) => (
+    <span key={key} className="analytics-legend-item">
+      <span className={`analytics-swatch busy-${key}`} />
+      {label} {formatDuration(total[key])}
+    </span>
+  ));
+}
+
+const busyTitle = ({ label, value, parts }) =>
+  [
+    `${label} ${formatDuration(value)}`,
+    ...BUSY_PARTS.map((part) => `${part.label} ${formatDuration(parts[part.key])}`),
+  ].join('\n');
+
+// 棒の中の内訳。0 の部分は出さない（短くても見えるよう、幅の下限は CSS で持つ）
+function BusySegments({ parts }) {
+  return BUSY_PARTS.filter(({ key }) => parts[key] > 0).map(({ key }) => (
+    <span key={key} className={`analytics-bar-part busy-${key}`} style={{ flexGrow: parts[key] }} />
+  ));
+}
+
 // note は見出しの下の 1 行。中身が無いときも高さは確保する
 // 全件を並べ、溢れた分は枠の中でスクロールする（件数で下の要素を動かさない）。tall は項目の多いもの用で、件数も出す
 function BarList({ title, hint, items, format, empty, note, rows, tall = false }) {
@@ -298,16 +325,25 @@ function BarList({ title, hint, items, format, empty, note, rows, tall = false }
         {items.length === 0 && <div className="analytics-empty">{empty}</div>}
         {items.map((item) => (
           <div key={item.key} className="analytics-bar-row" title={item.title}>
-            <span className="analytics-bar-label">{item.label}</span>
+            <span className="analytics-bar-label">
+              {item.color !== undefined && (
+                <span
+                  className={`analytics-dir-dot${item.color ? '' : ' none'}`}
+                  style={item.color ? { background: item.color } : undefined}
+                />
+              )}
+              {item.label}
+            </span>
             <span className="analytics-bar-track">
               <span
-                className="analytics-bar-fill"
+                className={`analytics-bar-fill${item.parts ? ' parts' : ''}`}
                 style={{
                   width: `${barRatio(item.value, max) * 100}%`,
-                  ...(item.color ? { background: item.color } : {}),
                   ...(item.human === undefined ? {} : { background: splitBar(item.human, item.value) }),
                 }}
-              />
+              >
+                {item.parts && <BusySegments parts={item.parts} />}
+              </span>
             </span>
             <span className="analytics-bar-value">{format(item.value)}</span>
           </div>
@@ -396,7 +432,11 @@ export default function AnalyticsView({
     return shareMode ? splitSensitive(turns, sensitive).visible : turns;
   }, [analytics, period, shareMode, sensitive, slice]);
   const projects = useMemo(
-    () => projectBusy(visibleSessions, { period, slice, colorOf: dirColorOf }),
+    () =>
+      projectBusy(visibleSessions, { period, slice, colorOf: dirColorOf }).map((item) => ({
+        ...item,
+        title: busyTitle(item),
+      })),
     [visibleSessions, period, slice, dirColorOf],
   );
   // スキル名にはプロジェクトの名前が入ることがあるので、共有モードではセンシティブ指定のセッションの分を除く
@@ -471,7 +511,8 @@ export default function AnalyticsView({
         <BarList
           tall
           title="プロジェクト別の AI 稼働"
-          hint={ACTIVE_TIME_TITLE}
+          hint={`${ACTIVE_TIME_TITLE}\n${BUSY_PARTS_TITLE}`}
+          note={projects.length > 0 ? <BusyLegend items={projects} /> : ''}
           items={projects}
           format={formatDuration}
           empty={emptyText('記録')}

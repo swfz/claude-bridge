@@ -15,6 +15,7 @@ import {
   emptyBusyState,
   getActivityCalendar,
   getActivityHeatmap,
+  getSessionActiveMs,
   listActiveSessionIds,
   noteCostState,
   resetActivityHeatmapState,
@@ -415,6 +416,7 @@ describe('emptyBusyState', () => {
       lastAssistantMs: null,
       approved: [],
       autoTools: [],
+      advisor: [],
     });
   });
 });
@@ -1196,15 +1198,15 @@ describe('キャッシュの読み込みと走査', () => {
   it('版の違うキャッシュ・壊れたキャッシュは使わず読み直す', async () => {
     const size = Buffer.byteLength(jsonl([prompt('やって')]));
     const entry = (path) => ({ [path]: fakeEntry({ offset: size }) });
-    assert.equal((await withCache((path) => ({ version: 7, files: entry(path) }))).total.prompts, 1);
+    assert.equal((await withCache((path) => ({ version: 8, files: entry(path) }))).total.prompts, 1);
     assert.equal((await withCache((path) => ({ files: entry(path) }))).total.prompts, 1);
     assert.equal((await withCache('null')).total.prompts, 1);
     // 同じ版なら使う（読み直さない）
-    assert.equal((await withCache((path) => ({ version: 8, files: entry(path) }))).total.prompts, 50);
+    assert.equal((await withCache((path) => ({ version: 9, files: entry(path) }))).total.prompts, 50);
   });
 
   it('offset が数値でないエントリは先頭から読み直す', async () => {
-    const result = await withCache((path) => ({ version: 8, files: { [path]: fakeEntry({ offset: '0' }) } }));
+    const result = await withCache((path) => ({ version: 9, files: { [path]: fakeEntry({ offset: '0' }) } }));
     assert.equal(result.total.prompts, 1);
   });
 
@@ -1215,7 +1217,7 @@ describe('キャッシュの読み込みと走査', () => {
     const path = join(dir, '-home-me-a', 's1.jsonl');
     await writeFile(
       cacheFile,
-      JSON.stringify({ version: 8, files: { [path]: { offset: Buffer.byteLength(first), daily: {}, slots: {} } } }),
+      JSON.stringify({ version: 9, files: { [path]: { offset: Buffer.byteLength(first), daily: {}, slots: {} } } }),
     );
     await writeFile(path, first + jsonl([human(60)]));
     const { sessions } = await getActivityCalendar({ ...RANGE, dir, cacheFile });
@@ -1351,5 +1353,73 @@ describe('cost-state の打ち切りに使う会話の位置', () => {
       costState(0, 10000, 3600),
     ]);
     assert.equal(sumCol(session, BUSY_COL), 10000 + 100000 + 4000);
+  });
+});
+
+describe('AI 稼働の内訳（getSessionActiveMs）', () => {
+  const callAdvisor = (id) => ({ type: 'server_tool_use', id, name: 'advisor', input: {} });
+  const advised = (id) => ({ type: 'advisor_tool_result', tool_use_id: id, content: {} });
+  const approved = (s, id) => result(s, id, { permissionDecision: ACCEPT });
+
+  const main = [
+    human(0),
+    block(10, 'r1', [callAdvisor('v1')]),
+    block(70, 'r1', [advised('v1')]),
+    block(80, 'r1', [use('a')]),
+    approved(100, 'a'),
+    // 結果の無い呼び出しと、対応しない結果は数えない
+    block(110, 'r2', [callAdvisor('v2')]),
+    block(120, 'r3', [advised('v2')]),
+    human(1000),
+    // 推論の上限（600 秒）を超えた分は含めない
+    block(1100, 'r4', [callAdvisor('v3')]),
+    block(1900, 'r4', [advised('v3')]),
+    costState(0, 50_000, 3000),
+  ];
+  const sub = [
+    human(80),
+    block(90, 's1', [callAdvisor('w1')]),
+    block(120, 's1', [advised('w1')]),
+    block(130, 's1', [use('b')]),
+    approved(150, 'b'),
+    block(160, 's2', [use('c')]),
+    result(170, 'c', { permissionDecision: CONFIG }),
+    block(175, 's3'),
+  ];
+
+  async function partsOf(cutMain, cutSub) {
+    resetActivityHeatmapState();
+    const { dir, cacheFile } = await makeEnv();
+    const project = join(dir, '-home-me-a');
+    await mkdir(join(project, 's1', 'subagents'), { recursive: true });
+    const write = async (m, s) => {
+      await writeFile(join(project, 's1.jsonl'), jsonl(m));
+      await writeFile(join(project, 's1', 'subagents', 'agent-x.jsonl'), jsonl(s));
+    };
+    if (cutMain) {
+      await write(main.slice(0, cutMain), sub.slice(0, cutSub));
+      await getSessionActiveMs({ dir, cacheFile });
+    }
+    await write(main, sub);
+    const [{ days, parts }] = await getSessionActiveMs({ dir, cacheFile });
+    const [[date, total]] = Object.entries(days);
+    return { total, ...parts[date] };
+  }
+
+  it('advisor とサブエージェントを重なりなく分け、許可したツールへの配分も持ち主に付ける', async () => {
+    const { total, subagentMs, advisorMs } = await partsOf();
+    // 本体 60 + 500（1100〜1600）、サブエージェント 30
+    assert.equal(advisorMs, 590_000);
+    // 推論 10 + 10 + 10 + 5、自動ツール 10、許可したツールに配った 20（実測 50 − 自動 10 の範囲で、間隔の全部）
+    assert.equal(subagentMs, 65_000);
+    // 本体の残り: 推論 10 + 10 + 10 + 10 と r4 の 100、許可したツールに配った 20
+    assert.equal(total - subagentMs - advisorMs, 160_000);
+  });
+
+  it('走査がどこで切れても同じ', async () => {
+    const once = await partsOf();
+    for (let cut = 1; cut < main.length; cut++) {
+      assert.deepEqual(await partsOf(cut, Math.min(cut, sub.length - 1)), once, `cut at ${cut}`);
+    }
   });
 });

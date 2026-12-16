@@ -15,6 +15,7 @@ import {
   periodDays,
   presetPeriod,
   projectBusy,
+  sumBusyParts,
   projectOptions,
   shiftPeriod,
   skillRows,
@@ -230,7 +231,9 @@ describe('projectBusy', () => {
   const session = (name, days, headless = false) => ({
     cwd: `/home/me/${name}`,
     headless,
-    days: Object.fromEntries(Object.entries(days).map(([date, activeMs]) => [date, { activeMs }])),
+    days: Object.fromEntries(
+      Object.entries(days).map(([date, activeMs]) => [date, { activeMs, subagentMs: 0, advisorMs: 0 }]),
+    ),
   });
   const sessions = [
     session('a', { '2026-11-16': 1, '2026-11-09': 10 }),
@@ -258,6 +261,26 @@ describe('projectBusy', () => {
     ]);
     assert.deepEqual(rows({ period: WEEK, slice: { launch: 'headless', project: '' } }), [['a', 4, null]]);
     assert.deepEqual(projectBusy(undefined, { slice, period: ALL }), []);
+  });
+
+  it('メイン・サブエージェント・advisor に分け、足すと AI 稼働になる', () => {
+    const day = (activeMs, subagentMs, advisorMs) => ({ activeMs, subagentMs, advisorMs });
+    const items = projectBusy(
+      [
+        { cwd: '/w/a', days: { '2026-11-16': day(10, 3, 2), '2026-11-17': day(5, 5, 0), '2026-11-09': day(99, 9, 9) } },
+        { cwd: '/w/b', days: { '2026-11-16': day(4, 0, 1) } },
+      ],
+      { slice, period: WEEK },
+    );
+    assert.deepEqual(
+      items.map((i) => [i.label, i.value, i.parts]),
+      [
+        ['a', 15, { main: 5, subagent: 8, advisor: 2 }],
+        ['b', 4, { main: 3, subagent: 0, advisor: 1 }],
+      ],
+    );
+    assert.deepEqual(sumBusyParts(items), { main: 8, subagent: 8, advisor: 3 });
+    assert.deepEqual(sumBusyParts([]), { main: 0, subagent: 0, advisor: 0 });
   });
 });
 

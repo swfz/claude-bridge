@@ -260,7 +260,18 @@ function saveCache(cacheFile, files) {
   }
 }
 
-const emptyDay = () => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, approvals: [], skills: {} });
+// subagentMs と advisorMs は activeMs の内数（残りがメインセッション）
+const emptyDay = () => ({
+  stretches: [],
+  commits: 0,
+  prs: 0,
+  activeMs: 0,
+  subagentMs: 0,
+  advisorMs: 0,
+  models: {},
+  approvals: [],
+  skills: {},
+});
 
 // セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
 // 足し合わせられない中央値などはここでは出さない
@@ -332,9 +343,12 @@ function summarize(dir, files, activeSessions) {
     const cell = cellOf(session, localDateKey(new Date(ms)));
     cell.prs += 1;
   }
-  for (const { sessionId, projectDir, days } of activeSessions) {
+  for (const { sessionId, projectDir, days, parts } of activeSessions) {
     for (const [date, ms] of Object.entries(days)) {
-      cellOf(sessionOf(sessionId, projectDir), date).activeMs += ms;
+      const cell = cellOf(sessionOf(sessionId, projectDir), date);
+      cell.activeMs += ms;
+      cell.subagentMs += parts[date].subagentMs;
+      cell.advisorMs += parts[date].advisorMs;
     }
   }
   const shown = [...sessions.values()].filter((session) => Object.keys(session.days).length > 0);
