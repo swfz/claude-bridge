@@ -189,19 +189,46 @@ export function formatStretch(ms) {
   return `${Math.floor(minutes / 60)}時間${Math.round(minutes % 60)}分`.replace('時間0分', '時間');
 }
 
-// プロジェクト別の AI 稼働時間（多い順・全件）
+// AI 稼働の内訳。重なりは無く、足すと AI 稼働になる。並びは棒と凡例の順
+export const BUSY_PARTS = [
+  { key: 'main', label: 'メイン' },
+  { key: 'subagent', label: 'サブエージェント' },
+  { key: 'advisor', label: 'advisor' },
+];
+
+export const BUSY_PARTS_TITLE =
+  'メインはサブエージェントと advisor を除いた残りで、サブエージェントの完了を待つ Agent ツールの時間も含む' +
+  '（呼び出しごとの合算なので、その間のサブエージェントの稼働とは両方に数える）。' +
+  'advisor は呼び出しから結果までの時間で、サブエージェントが呼んだ分も含む';
+
+const emptyParts = () => ({ main: 0, subagent: 0, advisor: 0 });
+
+// 棒の項目の内訳を合計する（凡例に添える）
+export function sumBusyParts(items) {
+  const total = emptyParts();
+  for (const { parts } of items) for (const { key } of BUSY_PARTS) total[key] += parts[key];
+  return total;
+}
+
+// プロジェクト別の AI 稼働時間（多い順・全件）。parts は値の内訳
 export function projectBusy(sessions, { period, slice, colorOf }) {
   const items = new Map();
   for (const session of sessions || []) {
     if (!matchesSlice(session, slice)) continue;
-    const ms = Object.entries(session.days).reduce(
-      (sum, [date, day]) => sum + (inPeriod(date, period) ? day.activeMs : 0),
-      0,
-    );
+    let ms = 0;
+    const parts = emptyParts();
+    for (const [date, day] of Object.entries(session.days)) {
+      if (!inPeriod(date, period)) continue;
+      ms += day.activeMs;
+      parts.main += day.activeMs - day.subagentMs - day.advisorMs;
+      parts.subagent += day.subagentMs;
+      parts.advisor += day.advisorMs;
+    }
     if (ms <= 0) continue;
     const name = projectOf(session);
-    const item = items.get(name) || { key: name, label: name, title: name, value: 0, color: null };
+    const item = items.get(name) || { key: name, label: name, value: 0, color: null, parts: emptyParts() };
     item.value += ms;
+    for (const { key } of BUSY_PARTS) item.parts[key] += parts[key];
     item.color ||= (session.cwd && colorOf?.(session.cwd)) || null;
     items.set(name, item);
   }

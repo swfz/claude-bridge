@@ -11,6 +11,7 @@ import {
 import { approvalKindOf, askKindOf } from './approvals.js';
 import { collectJsonlFiles, getSessionActiveMs, localDateKey } from './activity-heatmap.js';
 import { parseCommitSubjects, turnPrompt } from './session-turns.js';
+import { snippetText, userPrompt } from './session-summary.js';
 import { DATA_DIR } from './storage.js';
 
 // Analytics 画面の集計。「1 回の指示で Claude がどれだけ走れたか」（連続稼働時間）を軸に、
@@ -21,7 +22,8 @@ import { DATA_DIR } from './storage.js';
 
 // 2: turn_duration の無いターンも end_turn で終わったとみなす
 // 3: 承認だけの返事とスキルの利用を足す
-const CACHE_VERSION = 3;
+// 4: セッションのタイトルを足す
+const CACHE_VERSION = 4;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
@@ -30,18 +32,28 @@ export const LONG_TURN_MS = 15 * 60 * 1000;
 export const MAX_GAP_MS = 10 * 60 * 1000;
 const LONG_TURNS_MAX = 1000;
 const PROMPT_MAX = 120;
+const TITLE_MAX = 100;
 const MAX_PENDING_TOOLS = 200;
 // 人の回答を待つツール。待ち時間は稼働に数えない
 const WAIT_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 // JSON.parse する行を絞る（添付や api-request の行は大きいのに使わない）
-const LINE_MARKERS = ['"type":"assistant"', '"type":"user"', '"type":"system"', '"type":"pr-link"'];
+const LINE_MARKERS = [
+  '"type":"assistant"',
+  '"type":"user"',
+  '"type":"system"',
+  '"type":"pr-link"',
+  '"type":"ai-title"',
+  '"type":"custom-title"',
+];
 
 export function emptyEntry() {
   return {
     offset: 0,
     cwd: null,
     headless: null,
+    // タイトルの候補: `/rename` の名前・自動のタイトル・最初の指示（どちらも無いときだけ使う）
+    titles: { custom: '', ai: '', first: '' },
     // 確定した指示: [開始 ms, 連続稼働 ms, 指示の冒頭（長いものだけ）]。承認だけの返事なら
     // [種類, 返すまでの ms（Claude が待っていなければ null）] が続く
     turns: [],
@@ -139,12 +151,23 @@ function rememberTool(entry, block) {
   if (ids.length > MAX_PENDING_TOOLS) delete entry.tools[ids[0]];
 }
 
+const titleText = (text) => snippetText(text).slice(0, TITLE_MAX);
+
 // 1 レコードを集計に足す。sub はサブエージェントの JSONL（先頭の指示は親が渡したタスクなので数えない）
 export function accumulateRecord(record, entry, { sub = false } = {}) {
   // /branch が複製した行は元のセッションで数える
   if (!record || record.forkedFrom) return;
   if (entry.headless === null && record.entrypoint) entry.headless = String(record.entrypoint).startsWith('sdk');
   if (!entry.cwd && record.cwd) entry.cwd = record.cwd;
+  // タイトルの行には timestamp が無い。何度か書かれるので最後のものを使う
+  if (record.type === 'custom-title') {
+    if (typeof record.customTitle === 'string') entry.titles.custom = titleText(record.customTitle);
+    return;
+  }
+  if (record.type === 'ai-title') {
+    if (typeof record.aiTitle === 'string') entry.titles.ai = titleText(record.aiTitle) || entry.titles.ai;
+    return;
+  }
   const ms = Date.parse(record.timestamp);
   if (Number.isNaN(ms)) return;
 
@@ -187,6 +210,7 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
     const waitMs = entry.open?.ended ? Math.max(0, ms - entry.open.last) : null;
     entry.askKind = null;
     entry.command = parseSlashCommand(extractTextContent(record.message))?.name.slice(1) || null;
+    entry.titles.first ||= titleText(userPrompt(record));
     closeTurn(entry);
     entry.open = {
       start: ms,
@@ -260,7 +284,18 @@ function saveCache(cacheFile, files) {
   }
 }
 
-const emptyDay = () => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, approvals: [], skills: {} });
+// subagentMs と advisorMs は activeMs の内数（残りがメインセッション）
+const emptyDay = () => ({
+  stretches: [],
+  commits: 0,
+  prs: 0,
+  activeMs: 0,
+  subagentMs: 0,
+  advisorMs: 0,
+  models: {},
+  approvals: [],
+  skills: {},
+});
 
 // セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
 // 足し合わせられない中央値などはここでは出さない
@@ -291,6 +326,8 @@ function summarize(dir, files, activeSessions) {
       session.cwd = entry.cwd;
       session.headless = entry.headless === true;
     }
+    const { custom, ai, first } = entry.titles;
+    const title = custom || ai || first;
     const open = toTurn(entry.open);
     for (const [startMs, activeMs, prompt, approval] of open ? [...entry.turns, open] : entry.turns) {
       const cell = cellOf(session, localDateKey(new Date(startMs)));
@@ -303,6 +340,7 @@ function summarize(dir, files, activeSessions) {
         projectDir,
         cwd,
         headless,
+        title,
         startMs,
         activeMs,
         prompt,
@@ -332,9 +370,12 @@ function summarize(dir, files, activeSessions) {
     const cell = cellOf(session, localDateKey(new Date(ms)));
     cell.prs += 1;
   }
-  for (const { sessionId, projectDir, days } of activeSessions) {
+  for (const { sessionId, projectDir, days, parts } of activeSessions) {
     for (const [date, ms] of Object.entries(days)) {
-      cellOf(sessionOf(sessionId, projectDir), date).activeMs += ms;
+      const cell = cellOf(sessionOf(sessionId, projectDir), date);
+      cell.activeMs += ms;
+      cell.subagentMs += parts[date].subagentMs;
+      cell.advisorMs += parts[date].advisorMs;
     }
   }
   const shown = [...sessions.values()].filter((session) => Object.keys(session.days).length > 0);

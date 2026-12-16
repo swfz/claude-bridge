@@ -26,7 +26,8 @@ import { turnPrompt } from './session-turns.js';
 //    上げないと main の v5 キャッシュ（slots が 4 列）がそのまま受け入れられ、再走査されず過去の稼働が 0 のままになる
 // 7: 自動コンパクトの要約（isCompactSummary）を指示（prompts）・発言数から外す
 // 8: /branch で元のセッションから複製された行（forkedFrom）を数えない（元のセッションと二重に数えていた）
-const CACHE_VERSION = 8;
+// 9: advisor の呼び出しの区間（busy.advisor）を持つ
+const CACHE_VERSION = 9;
 const MINUTE_MS = 60 * 1000;
 const CACHE_FILE = join(DATA_DIR, 'activity-heatmap.json');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -217,6 +218,7 @@ export function emptyBusyState() {
   // 実測から実行時間を配分する（allocateApprovedTools）
   // autoTools: 縮める対象のツール（config・未検証で durationMs の無いもの）の [開始, 結果時刻, 未検証なら 1]。
   // 走査時は全体を数え、集計時に cost-state の実測に合わせて縮める（adjustAutoTools）
+  // advisor: advisor の呼び出しの [開始, 結果時刻]。推論の時間に含まれているので稼働には足さず、内訳にだけ使う
   return {
     request: null,
     tools: {},
@@ -227,6 +229,7 @@ export function emptyBusyState() {
     lastAssistantMs: null,
     approved: [],
     autoTools: [],
+    advisor: [],
   };
 }
 
@@ -298,6 +301,7 @@ export function accumulateBusy(record, state, slots, stats) {
     if (to > from) addBusy(slots, from, to);
     request.lastMs = Math.max(request.lastMs, ms);
     for (const block of content) {
+      noteAdvisor(block, ms, request, state);
       if (block?.type !== 'tool_use' || typeof block.id !== 'string') continue;
       state.tools[block.id] = [ms, block.name || '', request.key];
       state.requests[request.key] ||= { endMs: null, lastResultMs: null };
@@ -357,6 +361,19 @@ export function accumulateBusy(record, state, slots, stats) {
     else state.held.push(held);
   }
   pruneRequests(state);
+}
+
+// advisor は API 側で動くので、呼び出し（server_tool_use）も結果も同じ応答の行に書かれる。
+// 推論の一部なので、推論の上限（MAX_CALL_MS）を超えた分は含めない。結果の来なかった呼び出しは捨てる
+function noteAdvisor(block, ms, request, state) {
+  if (block?.type === 'server_tool_use' && block.name === 'advisor') {
+    request.advisorCall = [block.id, ms];
+  } else if (block?.type === 'advisor_tool_result' && request.advisorCall?.[0] === block.tool_use_id) {
+    const [, startMs] = request.advisorCall;
+    const endMs = Math.min(ms, request.startMs + MAX_CALL_MS);
+    if (endMs > startMs) state.advisor.push([startMs, endMs]);
+    request.advisorCall = null;
+  }
 }
 
 // 進行中の応答を確定し、保留していたそのツールの時間を足す
@@ -562,8 +579,9 @@ function unionLength(intervals) {
 // 許可ツールも自動ツールの枠も、含まれるウィンドウのうち startTime が最大（最も内側・最新）の 1 つにだけ割り当てる。
 // 許可ツールを両方に入れると二重に配分され、外側のプロセスの totalToolDuration には内側のプロセスの分が
 // 入っていないので、外側の差し引き（A）に内側の自動ツールを入れると外側の R が過小になるため。
-// autoToolBySlot は枠番号 → 自動ツール ms。戻り値は配分を足した枠（slots と同じ形）
-export function allocateApprovedTools({ approved, costStates, autoToolBySlot }) {
+// autoToolBySlot は枠番号 → 自動ツール ms。戻り値は配分を足した枠（slots と同じ形）。
+// subSlots を渡すと、サブエージェントのツール（区間の 3 つ目が 1）への配分をそちらにも足す（内訳用）
+export function allocateApprovedTools({ approved, costStates, autoToolBySlot, subSlots }) {
   const { windows, ownerOf } = costWindows(costStates);
   for (const tool of approved) ownerOf(tool[0])?.tools.push(tool);
   if (!windows.some((w) => w.tools.length > 0)) return {};
@@ -580,9 +598,11 @@ export function allocateApprovedTools({ approved, costStates, autoToolBySlot }) 
     const sum = intervals.reduce((a, b) => a + b, 0);
     if (rest <= 0 || sum <= 0) continue;
     const ratio = Math.min(1, rest / sum);
-    window.tools.forEach(([, resultAt], i) => {
+    window.tools.forEach(([, resultAt, isSub], i) => {
       const share = intervals[i] * ratio;
-      if (share > 0) addBusy(slots, resultAt - share, resultAt);
+      if (share <= 0) return;
+      addBusy(slots, resultAt - share, resultAt);
+      if (isSub && subSlots) addBusy(subSlots, resultAt - share, resultAt);
     });
   }
   return slots;
@@ -750,6 +770,7 @@ async function refreshDaily({ dir, cacheFile, now = Date.now() }) {
                 held: (cached.busy.held || []).map((held) => [...held]),
                 approved: [...(cached.busy.approved || [])],
                 autoTools: [...(cached.busy.autoTools || [])],
+                advisor: [...(cached.busy.advisor || [])],
               }
             : emptyBusyState(),
           costStates: Object.fromEntries(
@@ -901,6 +922,7 @@ function groupFilesBySession(dir, files) {
         projectDir: parts[0],
         entries: [],
         mainEntries: [],
+        subEntries: [],
         approved: [],
         autoMain: [],
         autoSub: [],
@@ -909,9 +931,12 @@ function groupFilesBySession(dir, files) {
       groups.set(sessionId, group);
     }
     group.entries.push(entry);
-    if (parts.length === 2) group.mainEntries.push(entry);
-    group.approved.push(...(entry.busy?.approved || []));
-    (parts.length === 2 ? group.autoMain : group.autoSub).push(...(entry.busy?.autoTools || []));
+    const isMain = parts.length === 2;
+    (isMain ? group.mainEntries : group.subEntries).push(entry);
+    for (const [usedAt, resultAt] of entry.busy?.approved || []) {
+      group.approved.push([usedAt, resultAt, isMain ? 0 : 1]);
+    }
+    (isMain ? group.autoMain : group.autoSub).push(...(entry.busy?.autoTools || []));
     Object.assign(group.costStates, entry.costStates || {});
   }
   return groups;
@@ -921,7 +946,8 @@ function groupFilesBySession(dir, files) {
 // delta: 自動ツールを cost-state の実測に合わせて縮める差分（adjustAutoTools。稼働・自動ツール・縮める対象の列が負）
 // allocated: 人の許可ツールに実測から配った時間（allocateApprovedTools。稼働の列だけ）
 // 週間カレンダーとヒートマップの日別稼働時間の両方がこれを使うので、2 つの数字は一致する。
-export function sessionBusyCorrections(group) {
+// subSlots を渡すと、人の許可ツールへの配分のうちサブエージェントの分をそちらにも足す（内訳用）
+export function sessionBusyCorrections(group, { subSlots } = {}) {
   const hasAuto = group.autoMain.length + group.autoSub.length > 0;
   const delta = hasAuto
     ? adjustAutoTools({ main: group.autoMain, sub: group.autoSub, costStates: group.costStates })
@@ -937,35 +963,75 @@ export function sessionBusyCorrections(group) {
     for (const [key, cell] of Object.entries(entry.slots || {})) addAuto(key, cell[SLOT_AUTO_TOOL] || 0);
   }
   for (const [key, cell] of Object.entries(delta)) addAuto(key, cell[SLOT_AUTO_TOOL]);
-  const allocated = allocateApprovedTools({ approved: group.approved, costStates: group.costStates, autoToolBySlot });
+  const allocated = allocateApprovedTools({
+    approved: group.approved,
+    costStates: group.costStates,
+    autoToolBySlot,
+    subSlots,
+  });
   return { delta, allocated };
 }
 
-// セッションごとの最終的な AI 稼働（枠番号 → ms）。走査時の枠＋縮小＋配分を足し、カレンダーと同じく
-// セッション × 枠の単位で ms に丸めて負を 0 にする（日別に足す前に丸めるのでカレンダーの日別合計と一致する）
+// sessionBusyBySlot の値の並び
+const BUSY_TOTAL = 0;
+const BUSY_SUB = 1;
+const BUSY_ADVISOR = 2;
+
+// セッションごとの最終的な AI 稼働。走査時の枠＋縮小＋配分を足し、カレンダーと同じく
+// セッション × 枠の単位で ms に丸めて負を 0 にする（日別に足す前に丸めるのでカレンダーの日別合計と一致する）。
+// 内訳は枠番号 → [合計, サブエージェント, advisor]。3 つに重なりは無く（サブエージェントが呼んだ advisor は advisor に
+// 入れる）、合計から 2 つを引いた残りがメイン
 function sessionBusyBySlot(group) {
   const busy = new Map();
-  const add = (key, ms) => {
-    if (ms) busy.set(Number(key), (busy.get(Number(key)) || 0) + ms);
+  const add = (slots, field, scale = 1) => {
+    for (const [key, cell] of Object.entries(slots || {})) {
+      if (!cell[SLOT_BUSY]) continue;
+      const index = Number(key);
+      let parts = busy.get(index);
+      if (!parts) busy.set(index, (parts = [0, 0, 0]));
+      parts[field] += cell[SLOT_BUSY] * scale;
+    }
   };
-  for (const entry of group.entries) {
-    for (const [key, cell] of Object.entries(entry.slots || {})) add(key, cell[SLOT_BUSY]);
+  const subSlots = {};
+  for (const entry of group.entries) add(entry.slots, BUSY_TOTAL);
+  const { delta, allocated } = sessionBusyCorrections(group, { subSlots });
+  add(delta, BUSY_TOTAL);
+  add(allocated, BUSY_TOTAL);
+
+  const advisorSlotsOf = (entries) => {
+    const slots = {};
+    for (const entry of entries) for (const [start, end] of entry.busy?.advisor || []) addBusy(slots, start, end);
+    return slots;
+  };
+  for (const entry of group.subEntries) add(entry.slots, BUSY_SUB);
+  if (group.autoSub.length > 0) {
+    add(adjustAutoTools({ sub: group.autoSub, costStates: group.costStates }), BUSY_SUB);
   }
-  const { delta, allocated } = sessionBusyCorrections(group);
-  for (const [key, cell] of Object.entries(delta)) add(key, cell[SLOT_BUSY]);
-  for (const [key, cell] of Object.entries(allocated)) add(key, cell[SLOT_BUSY]);
-  for (const [index, ms] of busy) busy.set(index, Math.max(0, Math.round(ms)));
+  add(subSlots, BUSY_SUB);
+  const subAdvisor = advisorSlotsOf(group.subEntries);
+  add(subAdvisor, BUSY_SUB, -1);
+  add(subAdvisor, BUSY_ADVISOR);
+  add(advisorSlotsOf(group.mainEntries), BUSY_ADVISOR);
+
+  for (const parts of busy.values()) {
+    const clamp = (ms, max) => Math.min(max, Math.max(0, Math.round(ms)));
+    parts[BUSY_TOTAL] = clamp(parts[BUSY_TOTAL], Infinity);
+    parts[BUSY_ADVISOR] = clamp(parts[BUSY_ADVISOR], parts[BUSY_TOTAL]);
+    parts[BUSY_SUB] = clamp(parts[BUSY_SUB], parts[BUSY_TOTAL] - parts[BUSY_ADVISOR]);
+  }
   return busy;
 }
 
-// セッションごとの日別（ローカル日付）の AI 稼働 ms: [{ sessionId, projectDir, days: { 日付: ms } }]。
+// セッションごとの日別（ローカル日付）の AI 稼働 ms:
+// [{ sessionId, projectDir, days: { 日付: ms }, parts: { 日付: { subagentMs, advisorMs } } }]。parts は days の内数。
 // 枠はその開始時刻の日に入れる（カレンダーの dailyBusyMs と同じ切り方）
 function sessionDailyActiveMs(dir, files) {
   // 枠番号 → 日付。複数のセッションが同じ枠を持つので使い回す（30 分ずれのタイムゾーンもあるので枠単位で引く）
   const dateKeyOfSlot = new Map();
   return [...groupFilesBySession(dir, files).values()].map((group) => {
     const days = {};
-    for (const [index, ms] of sessionBusyBySlot(group)) {
+    const parts = {};
+    for (const [index, [ms, subagentMs, advisorMs]] of sessionBusyBySlot(group)) {
       if (ms <= 0) continue;
       let date = dateKeyOfSlot.get(index);
       if (date === undefined) {
@@ -973,8 +1039,11 @@ function sessionDailyActiveMs(dir, files) {
         dateKeyOfSlot.set(index, date);
       }
       days[date] = (days[date] || 0) + ms;
+      const part = (parts[date] ||= { subagentMs: 0, advisorMs: 0 });
+      part.subagentMs += subagentMs;
+      part.advisorMs += advisorMs;
     }
-    return { sessionId: group.sessionId, projectDir: group.projectDir, days };
+    return { sessionId: group.sessionId, projectDir: group.projectDir, days, parts };
   });
 }
 
