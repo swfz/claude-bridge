@@ -1,6 +1,5 @@
 import { parseCwd } from './cwdLabel.js';
 import { projectOf, shiftWeek, startOfWeek } from './calendar.js';
-import { bucketDays } from './heatmap.js';
 import { shortModelName } from './modelLabel.js';
 
 // Analytics 画面の組み立て。表示に依存しない計算はここに寄せる。
@@ -31,6 +30,51 @@ export function dateKey(ms) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+function parseKey(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  return [y, m - 1, d];
+}
+
+export const keyMs = (key) => new Date(...parseKey(key)).getTime();
+
+export function addDays(key, days) {
+  const [y, m, d] = parseKey(key);
+  return dateKey(new Date(y, m, d + days));
+}
+
+// 期間は {from, to}（ローカル日付。両端を含む）。from が null なら全期間
+const inPeriod = (key, { from, to }) => (!from || key >= from) && key <= to;
+
+// 月曜から日曜までの count 週。最後の週は ms を含む週
+export function weeksPeriod(ms, count = 1) {
+  const monday = startOfWeek(ms);
+  return { from: dateKey(shiftWeek(monday, 1 - count)), to: addDays(dateKey(monday), 6) };
+}
+
+export const PERIOD_PRESETS = [
+  { key: 'week', label: '今週', count: 1 },
+  { key: '4w', label: '4 週', count: 4 },
+  { key: '12w', label: '12 週', count: ANALYTICS_WEEKS },
+  { key: 'all', label: '全期間', count: null },
+];
+
+export function presetPeriod({ count }, now = Date.now()) {
+  const period = weeksPeriod(now, count ?? 1);
+  return count ? period : { ...period, from: null };
+}
+
+// 日数。夏時間をまたいでも日付で数える
+export function periodDays({ from, to }) {
+  return from ? Math.round((Date.UTC(...parseKey(to)) - Date.UTC(...parseKey(from))) / 86400000) + 1 : Infinity;
+}
+
+// 同じ長さだけ前後にずらす。全期間には前後が無い
+export function shiftPeriod(period, direction) {
+  if (!period.from) return null;
+  const days = periodDays(period) * direction;
+  return { from: addDays(period.from, days), to: addDays(period.to, days) };
+}
+
 // 使い方の絞り込み。launch は 'all' | 'interactive' | 'headless'、project はプロジェクト名（'' なら全部）
 export const LAUNCHES = [
   { key: 'all', label: 'すべて', title: '対話と claude -p の両方。指示の数と連続稼働は対話だけを数える' },
@@ -50,7 +94,7 @@ export function projectOptions(sessions) {
   const totals = new Map();
   for (const session of sessions || []) {
     const name = projectOf(session);
-    const ms = Object.values(session.weeks).reduce((sum, week) => sum + week.activeMs, 0);
+    const ms = Object.values(session.days).reduce((sum, day) => sum + day.activeMs, 0);
     totals.set(name, (totals.get(name) || 0) + ms);
   }
   return [...totals].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => name);
@@ -63,103 +107,69 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-// サーバーのセッション × 週の内訳を、絞り込みに合うものだけ週ごとに足す
-export function summarizeWeeks(analytics, slice) {
-  if (!analytics) return [];
-  const weeks = new Map(
-    analytics.weeks.map((from) => [
-      from,
-      {
-        from,
-        stretches: [],
-        headlessTurns: 0,
-        commits: 0,
-        prs: 0,
-        activeMs: 0,
-        tokens: 0,
-        models: {},
-        approvalList: [],
-        skills: {},
-      },
-    ]),
-  );
-  for (const session of analytics.sessions) {
+// サーバーのセッション × 日の内訳を、絞り込みと期間に合うものだけ足す。未取得なら null
+export function summarizePeriod(sessions, slice, period) {
+  if (!sessions) return null;
+  const stretches = [];
+  const total = {
+    headlessTurns: 0,
+    commits: 0,
+    prs: 0,
+    activeMs: 0,
+    tokens: 0,
+    models: {},
+    approvalList: [],
+    skills: {},
+  };
+  for (const session of sessions) {
     if (!matchesSlice(session, slice)) continue;
-    for (const [from, cell] of Object.entries(session.weeks)) {
-      const week = weeks.get(from);
-      if (!week) continue;
-      week.commits += cell.commits;
-      week.prs += cell.prs;
-      week.activeMs += cell.activeMs;
-      if (session.headless) week.headlessTurns += cell.stretches.length;
+    for (const [date, day] of Object.entries(session.days)) {
+      if (!inPeriod(date, period)) continue;
+      total.commits += day.commits;
+      total.prs += day.prs;
+      total.activeMs += day.activeMs;
+      if (session.headless) total.headlessTurns += day.stretches.length;
       // claude -p は人が間に入らないので、対話と一緒に見るときは連続稼働に混ぜない
       if (!session.headless || slice.launch === 'headless') {
-        week.stretches.push(...cell.stretches);
-        week.approvalList.push(...cell.approvals);
+        stretches.push(...day.stretches);
+        total.approvalList.push(...day.approvals);
       }
-      for (const [name, [human, claude]] of Object.entries(cell.skills)) {
-        const counts = (week.skills[name] ||= [0, 0]);
+      for (const [name, [human, claude]] of Object.entries(day.skills)) {
+        const counts = (total.skills[name] ||= [0, 0]);
         counts[0] += human;
         counts[1] += claude;
       }
-      for (const [model, tokens] of Object.entries(cell.models)) {
-        week.models[model] = (week.models[model] || 0) + tokens;
-        if (!model.endsWith('|advisor')) week.tokens += tokens;
+      for (const [model, tokens] of Object.entries(day.models)) {
+        total.models[model] = (total.models[model] || 0) + tokens;
+        if (!model.endsWith('|advisor')) total.tokens += tokens;
       }
     }
   }
-  return [...weeks.values()].map(({ stretches, ...week }) => {
-    const buckets = new Array(STRETCH_LABELS.length).fill(0);
-    for (const ms of stretches) {
-      const index = STRETCH_BOUNDS_MS.findIndex((bound) => ms < bound);
-      buckets[index === -1 ? buckets.length - 1 : index] += 1;
-    }
-    return {
-      ...week,
-      turns: stretches.length,
-      approvals: week.approvalList.length,
-      longTurns: stretches.filter((ms) => ms >= LONG_TURN_MS).length,
-      medianMs: median(stretches),
-      buckets,
-    };
-  });
+  const buckets = STRETCH_LABELS.map(() => 0);
+  for (const ms of stretches) {
+    const index = STRETCH_BOUNDS_MS.findIndex((bound) => ms < bound);
+    buckets[index === -1 ? buckets.length - 1 : index] += 1;
+  }
+  const longTurns = stretches.filter((ms) => ms >= LONG_TURN_MS).length;
+  return {
+    ...total,
+    turns: stretches.length,
+    approvals: total.approvalList.length,
+    longTurns,
+    longShare: stretches.length > 0 ? longTurns / stretches.length : null,
+    medianMs: median(stretches),
+    buckets,
+  };
 }
 
-// 週ごとの行。稼働とトークンは、絞り込んでいなければヒートマップの値を使う。
-// 未取得でも 12 週分の枠を返す（届いたときに並びが動かないように、値は null にする）
-export function buildWeekRows({ heatmapDays, weeks, sliced = false, now = Date.now(), count = ANALYTICS_WEEKS }) {
-  const buckets = new Map(bucketDays(heatmapDays || [], 'week').map((b) => [dateKey(startOfWeek(dateMs(b.from))), b]));
-  const stats = new Map((weeks || []).map((w) => [w.from, w]));
+// ヒートマップの 12 週。未取得でも枠を返す（届いたときに並びが動かないように）
+export function buildWeekRows(sessions, slice, now = Date.now()) {
   const thisWeek = startOfWeek(now);
-  return Array.from({ length: count }, (_, i) => {
-    const startMs = shiftWeek(thisWeek, i - count + 1);
-    const key = dateKey(startMs);
-    const stat = stats.get(key);
-    const bucket = sliced ? stat : buckets.get(key);
-    return {
-      key,
-      startMs,
-      activeMs: bucket ? bucket.activeMs : null,
-      tokens: bucket ? bucket.tokens : null,
-      turns: stat ? stat.turns : null,
-      longTurns: stat ? stat.longTurns : null,
-      longShare: stat && stat.turns > 0 ? stat.longTurns / stat.turns : null,
-      medianMs: stat ? stat.medianMs : null,
-      buckets: stat ? stat.buckets : null,
-      headlessTurns: stat ? stat.headlessTurns : null,
-      commits: stat ? stat.commits : null,
-      prs: stat ? stat.prs : null,
-      models: stat ? stat.models : null,
-      approvals: stat ? stat.approvals : null,
-      approvalList: stat ? stat.approvalList : null,
-      skills: stat ? stat.skills : null,
-    };
+  return Array.from({ length: ANALYTICS_WEEKS }, (_, i) => {
+    const startMs = shiftWeek(thisWeek, i - ANALYTICS_WEEKS + 1);
+    const period = weeksPeriod(startMs);
+    return { key: period.from, startMs, period, ...summarizePeriod(sessions, slice, period) };
   });
-}
-
-function dateMs(date) {
-  const [y, m, d] = date.split('-').map(Number);
-  return new Date(y, m - 1, d).getTime();
 }
 
 // ヒートマップの濃さ（0〜4）。その指標で最大の週に対する割合を 4 等分し、0 と未取得は 0 にする
@@ -179,13 +189,15 @@ export function formatStretch(ms) {
   return `${Math.floor(minutes / 60)}時間${Math.round(minutes % 60)}分`.replace('時間0分', '時間');
 }
 
-// プロジェクト別の AI 稼働時間（多い順・全件）。week（月曜の日付）を省くと全期間
-export function projectBusy(sessions, { week = null, slice, colorOf } = {}) {
+// プロジェクト別の AI 稼働時間（多い順・全件）
+export function projectBusy(sessions, { period, slice, colorOf }) {
   const items = new Map();
   for (const session of sessions || []) {
     if (!matchesSlice(session, slice)) continue;
-    const cells = week ? [session.weeks[week]] : Object.values(session.weeks);
-    const ms = cells.reduce((sum, cell) => sum + (cell?.activeMs || 0), 0);
+    const ms = Object.entries(session.days).reduce(
+      (sum, [date, day]) => sum + (inPeriod(date, period) ? day.activeMs : 0),
+      0,
+    );
     if (ms <= 0) continue;
     const name = projectOf(session);
     const item = items.get(name) || { key: name, label: name, title: name, value: 0, color: null };
@@ -194,25 +206,6 @@ export function projectBusy(sessions, { week = null, slice, colorOf } = {}) {
     items.set(name, item);
   }
   return [...items.values()].sort((a, b) => b.value - a.value);
-}
-
-// 週ごとの集計を 1 つに足す（全期間の内訳用）
-export function mergeWeeks(weeks) {
-  const total = { turns: 0, buckets: STRETCH_LABELS.map(() => 0), models: {}, approvalList: [], skills: {} };
-  for (const week of weeks) {
-    total.turns += week.turns;
-    week.buckets.forEach((count, i) => (total.buckets[i] += count));
-    total.approvalList.push(...week.approvalList);
-    for (const [model, tokens] of Object.entries(week.models)) {
-      total.models[model] = (total.models[model] || 0) + tokens;
-    }
-    for (const [name, [human, claude]] of Object.entries(week.skills)) {
-      const counts = (total.skills[name] ||= [0, 0]);
-      counts[0] += human;
-      counts[1] += claude;
-    }
-  }
-  return total;
 }
 
 // モデル別のトークン（多い順）。advisor の分は別の行にする
@@ -260,14 +253,14 @@ export function skillRows(skills) {
     .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
 }
 
-// 長い指示（絞り込みに合うもの。対話と一緒に見るときは claude -p を混ぜない）。
-// その週のものは新しい順、weekStartMs が null（全期間）なら長い順
-export function longTurnsOf(turns, weekStartMs, slice) {
+// 期間の中で始まった長い指示（対話と一緒に見るときは claude -p を混ぜない）。
+// 1 週間までは新しい順、それより長ければ長く走れた順
+export function longTurnsOf(turns, period, slice) {
   const launch = slice.launch === 'all' ? 'interactive' : slice.launch;
-  const matched = (turns || []).filter((t) => matchesSlice(t, { ...slice, launch }));
-  if (weekStartMs === null) return matched.sort((a, b) => b.activeMs - a.activeMs);
-  const end = shiftWeek(weekStartMs, 1);
-  return matched.filter((t) => t.startMs >= weekStartMs && t.startMs < end);
+  const matched = (turns || []).filter(
+    (t) => matchesSlice(t, { ...slice, launch }) && inPeriod(dateKey(t.startMs), period),
+  );
+  return periodDays(period) > 7 ? matched.sort((a, b) => b.activeMs - a.activeMs) : matched;
 }
 
 export const projectLabel = (turn) => parseCwd(turn.cwd).project || projectOf(turn);

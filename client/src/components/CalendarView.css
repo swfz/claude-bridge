@@ -12,6 +12,11 @@
   font-size: 12px;
 }
 
+.cal-week {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
 .cal-nav {
   background: var(--bg-primary);
   border: 1px solid var(--border);

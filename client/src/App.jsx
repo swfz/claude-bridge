@@ -767,7 +767,7 @@ export default function App() {
   useEffect(() => {
     return on('analytics', (msg) => {
       setAnalytics({
-        weeks: msg.weeks || [],
+        from: msg.from || null,
         sessions: msg.sessions || [],
         longTurns: msg.longTurns || [],
         generatedAt: msg.generatedAt,
@@ -1084,7 +1084,8 @@ export default function App() {
   }, [send]);
 
   useEffect(() => {
-    if (!showHome || !connected) return;
+    // Analytics 画面は自前の集計だけを使う
+    if (!showHome || homePage === 'analytics' || !connected) return;
     requestHeatmap();
   }, [showHome, homePage, connected, requestHeatmap]);
 
@@ -2265,9 +2266,6 @@ export default function App() {
                     analytics={analytics}
                     analyticsLoading={analyticsLoading}
                     onRequestAnalytics={requestAnalytics}
-                    heatmap={heatmap}
-                    heatmapLoading={heatmapLoading}
-                    onRefreshHeatmap={requestHeatmap}
                     calendar={calendar}
                     calendarLoading={calendarLoading}
                     onRequestCalendar={requestCalendar}

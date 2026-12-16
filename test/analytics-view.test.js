@@ -1,20 +1,24 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import {
+  PERIOD_PRESETS,
+  approvalRows,
+  approvalSummary,
   buildWeekRows,
   dateKey,
   formatShare,
   formatStretch,
+  keyMs,
   longTurnsOf,
-  mergeWeeks,
-  modelRows,
   matchesSlice,
-  approvalRows,
-  approvalSummary,
+  modelRows,
+  periodDays,
+  presetPeriod,
   projectBusy,
   projectOptions,
+  shiftPeriod,
   skillRows,
-  summarizeWeeks,
+  summarizePeriod,
   weekHeatLevel,
 } from '../client/src/utils/analytics.js';
 import { openSessionTarget } from '../client/src/utils/openSession.js';
@@ -22,33 +26,26 @@ import { openSessionTarget } from '../client/src/utils/openSession.js';
 const NOW = new Date(2026, 10, 18, 12).getTime();
 const MONDAY = new Date(2026, 10, 16).getTime();
 
-describe('buildWeekRows', () => {
-  it('未取得でも 12 週分の枠を返し、値は null にする', () => {
-    const rows = buildWeekRows({ now: NOW });
-    assert.equal(rows.length, 12);
-    assert.equal(rows.at(-1).key, '2026-11-16');
-    assert.equal(rows.at(-1).activeMs, null);
-    assert.equal(rows.at(-1).longShare, null);
+const WEEK = { from: '2026-11-16', to: '2026-11-22' };
+const ALL = { from: null, to: '2026-11-22' };
+
+describe('期間', () => {
+  it('プリセットは今週までの月曜始まりの週で、全期間は始まりを持たない', () => {
+    assert.deepEqual(
+      PERIOD_PRESETS.map((preset) => presetPeriod(preset, NOW)),
+      [WEEK, { from: '2026-10-26', to: WEEK.to }, { from: '2026-08-31', to: WEEK.to }, ALL],
+    );
   });
 
-  it('途中から始まる週もその週の月曜に揃え、割合を出す', () => {
-    const day = (date, activeMs) => ({ date, activeMs, tokens: 1, messages: 1 });
-    const rows = buildWeekRows({
-      heatmapDays: [day('2026-11-13', 5), day('2026-11-16', 1), day('2026-11-17', 2)],
-      weeks: [
-        { from: '2026-11-09', turns: 0, longTurns: 0 },
-        { from: '2026-11-16', turns: 8, longTurns: 2, medianMs: 3 },
-      ],
-      now: NOW,
-      count: 2,
+  it('同じ長さだけ前後にずらし、全期間はずらせない', () => {
+    assert.deepEqual(shiftPeriod(WEEK, -1), { from: '2026-11-09', to: '2026-11-15' });
+    assert.deepEqual(shiftPeriod({ from: '2026-02-27', to: '2026-03-01' }, 1), {
+      from: '2026-03-02',
+      to: '2026-03-04',
     });
-    assert.deepEqual(
-      rows.map((r) => [r.activeMs, r.longShare]),
-      [
-        [5, null],
-        [3, 0.25],
-      ],
-    );
+    assert.equal(shiftPeriod(ALL, -1), null);
+    assert.deepEqual([periodDays(WEEK), periodDays({ from: WEEK.to, to: WEEK.to }), periodDays(ALL)], [7, 1, Infinity]);
+    assert.equal(keyMs(WEEK.from), MONDAY);
   });
 });
 
@@ -66,13 +63,12 @@ describe('使い方の絞り込み', () => {
   const W = '2026-11-16';
   const min = 60000;
   const analytics = {
-    weeks: ['2026-11-09', W],
     sessions: [
       {
         sessionId: 'a',
         cwd: '/w/app',
         headless: false,
-        weeks: {
+        days: {
           [W]: cell({
             stretches: [min / 2, 15 * min, 70 * min],
             commits: 2,
@@ -88,7 +84,7 @@ describe('使い方の絞り込み', () => {
         sessionId: 'b',
         cwd: '/w/app/.claude/worktrees/x',
         headless: true,
-        weeks: {
+        days: {
           [W]: cell({
             stretches: [20 * min],
             activeMs: 7,
@@ -102,17 +98,17 @@ describe('使い方の絞り込み', () => {
         sessionId: 'c',
         cwd: '/w/other',
         headless: false,
-        weeks: { [W]: cell({ stretches: [3 * min], activeMs: 30 }) },
+        days: { [W]: cell({ stretches: [3 * min], activeMs: 30 }) },
       },
     ],
   };
-  const last = (launch, project = '') => summarizeWeeks(analytics, { launch, project }).at(-1);
+  const last = (launch, project = '') => summarizePeriod(analytics.sessions, { launch, project }, WEEK);
 
   it('すべては稼働とトークンに claude -p を含み、連続稼働には混ぜない', () => {
     assert.deepEqual(last('all'), {
-      from: W,
       turns: 4,
       longTurns: 2,
+      longShare: 0.5,
       medianMs: 9 * min,
       buckets: [1, 1, 0, 1, 1],
       headlessTurns: 1,
@@ -125,7 +121,7 @@ describe('使い方の絞り込み', () => {
       approvalList: [['merge', min]],
       skills: { deliver: [2, 5] },
     });
-    assert.deepEqual(summarizeWeeks(null, { launch: 'all', project: '' }), []);
+    assert.equal(summarizePeriod(undefined, { launch: 'all', project: '' }, WEEK), null);
   });
 
   it('claude -p を選ぶとその分の連続稼働を数え、プロジェクトと組み合わせられる', () => {
@@ -146,12 +142,28 @@ describe('使い方の絞り込み', () => {
     assert.equal(matchesSlice({ cwd: '/w/app' }, { launch: 'headless', project: '' }), false);
   });
 
-  it('絞り込み中の稼働とトークンは、ヒートマップではなく内訳の合計を使う', () => {
-    const heatmapDays = [{ date: W, activeMs: 99, tokens: 99, messages: 1 }];
-    const rows = (sliced) =>
-      buildWeekRows({ heatmapDays, weeks: [last('headless')], sliced, now: NOW, count: 2 }).map((r) => r.activeMs);
-    assert.deepEqual(rows(false), [null, 99]);
-    assert.deepEqual(rows(true), [null, 7]);
+  it('期間は両端を含み、外の日は足さない', () => {
+    const activeMs = (from, to) =>
+      summarizePeriod(analytics.sessions, { launch: 'all', project: '' }, { from, to }).activeMs;
+    assert.deepEqual(
+      [activeMs(W, W), activeMs(null, W), activeMs('2026-11-17', WEEK.to), activeMs(null, '2026-11-15')],
+      [42, 42, 0, 0],
+    );
+    const empty = summarizePeriod([], { launch: 'all', project: '' }, WEEK);
+    assert.deepEqual([empty.turns, empty.longShare, empty.medianMs], [0, null, null]);
+  });
+
+  it('ヒートマップは未取得でも 12 週分の枠を返し、日の値を月曜始まりの週に入れる', () => {
+    const slice = { launch: 'all', project: '' };
+    const blank = buildWeekRows(undefined, slice, NOW);
+    assert.deepEqual([blank.length, blank.at(-1).key, blank.at(-1).activeMs], [12, W, undefined]);
+    const sessions = [{ cwd: '/w', days: { '2026-11-15': cell({ activeMs: 1 }), [WEEK.to]: cell({ activeMs: 2 }) } }];
+    assert.deepEqual(
+      buildWeekRows(sessions, slice, NOW)
+        .slice(-2)
+        .map((row) => row.activeMs),
+      [1, 2],
+    );
   });
 
   it('長い指示は、すべてでは対話だけ、claude -p ではその分だけ出す', () => {
@@ -159,7 +171,7 @@ describe('使い方の絞り込み', () => {
       { sessionId: 'a', cwd: '/w/app', headless: false, startMs: MONDAY },
       { sessionId: 'b', cwd: '/w/app', headless: true, startMs: MONDAY },
     ];
-    const ids = (launch, project = '') => longTurnsOf(turns, MONDAY, { launch, project }).map((t) => t.sessionId);
+    const ids = (launch, project = '') => longTurnsOf(turns, WEEK, { launch, project }).map((t) => t.sessionId);
     assert.deepEqual([ids('all'), ids('headless'), ids('all', 'other')], [['a'], ['b'], []]);
   });
 });
@@ -213,12 +225,12 @@ describe('整形', () => {
   });
 });
 
-describe('projectBusy / mergeWeeks', () => {
+describe('projectBusy', () => {
   const slice = { launch: 'all', project: '' };
-  const session = (name, weeks, headless = false) => ({
+  const session = (name, days, headless = false) => ({
     cwd: `/home/me/${name}`,
     headless,
-    weeks: Object.fromEntries(Object.entries(weeks).map(([week, activeMs]) => [week, { activeMs }])),
+    days: Object.fromEntries(Object.entries(days).map(([date, activeMs]) => [date, { activeMs }])),
   });
   const sessions = [
     session('a', { '2026-11-16': 1, '2026-11-09': 10 }),
@@ -234,34 +246,18 @@ describe('projectBusy / mergeWeeks', () => {
       i.color,
     ]);
 
-  it('週を渡すとその週だけ、省くと全期間をプロジェクトごとに足す', () => {
-    assert.deepEqual(rows({ week: '2026-11-16' }), [
+  it('期間の分だけプロジェクトごとに足す', () => {
+    assert.deepEqual(rows({ period: WEEK }), [
       ['a', 5, null],
       ['b', 3, 'red'],
     ]);
-    assert.deepEqual(rows({}), [
+    assert.deepEqual(rows({ period: ALL }), [
       ['a', 15, null],
       ['old', 9, null],
       ['b', 3, 'red'],
     ]);
-    assert.deepEqual(rows({ slice: { launch: 'headless', project: '' } }), [['a', 4, null]]);
-    assert.deepEqual(projectBusy(undefined, { slice }), []);
-  });
-
-  it('週ごとの集計を 1 つに足し、元の週は変えない', () => {
-    const week = (turns, skills, models) => ({
-      turns,
-      buckets: [turns, 0, 0, 0, 0],
-      models,
-      approvalList: [['merge', null]],
-      skills,
-    });
-    const weeks = [week(1, { x: [1, 0] }, { m: 1 }), week(2, { x: [0, 2], y: [1, 1] }, { m: 2 })];
-    const total = mergeWeeks(weeks);
-    assert.deepEqual([total.turns, total.buckets[0], total.approvalList.length], [3, 3, 2]);
-    assert.deepEqual([total.models, total.skills], [{ m: 3 }, { x: [1, 2], y: [1, 1] }]);
-    assert.deepEqual(weeks[0].skills, { x: [1, 0] });
-    assert.equal(mergeWeeks([]).turns, 0);
+    assert.deepEqual(rows({ period: WEEK, slice: { launch: 'headless', project: '' } }), [['a', 4, null]]);
+    assert.deepEqual(projectBusy(undefined, { slice, period: ALL }), []);
   });
 });
 
@@ -277,18 +273,18 @@ describe('modelRows / longTurnsOf', () => {
 
   it('その週に始まったものだけ返す', () => {
     const turns = [{ startMs: MONDAY - 1 }, { startMs: MONDAY }, { startMs: MONDAY + 7 * 86400000 }];
-    assert.deepEqual(longTurnsOf(turns, MONDAY, { launch: 'all', project: '' }), [turns[1]]);
+    assert.deepEqual(longTurnsOf(turns, WEEK, { launch: 'all', project: '' }), [turns[1]]);
   });
 
-  it('全期間は長い順で、元の配列を並べ替えない', () => {
+  it('1 週間より長い期間は長い順で、元の配列を並べ替えない', () => {
     const turns = [
-      { startMs: 3, activeMs: 1 },
-      { startMs: 2, activeMs: 9 },
-      { startMs: 1, activeMs: 99, headless: true },
+      { startMs: MONDAY + 2, activeMs: 1 },
+      { startMs: MONDAY + 1, activeMs: 9 },
+      { startMs: MONDAY, activeMs: 99, headless: true },
     ];
-    const sorted = longTurnsOf(turns, null, { launch: 'all', project: '' });
+    const sorted = longTurnsOf(turns, ALL, { launch: 'all', project: '' });
     assert.deepEqual(sorted, [turns[1], turns[0]]);
-    assert.equal(turns[0].startMs, 3);
+    assert.equal(turns[0].startMs, MONDAY + 2);
   });
 });
 

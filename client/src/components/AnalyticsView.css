@@ -43,19 +43,6 @@ body.light-mode .analytics-view {
   color: var(--text-primary);
 }
 
-.analytics-week-nav {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.analytics-range {
-  margin-left: 6px;
-  font-size: 13px;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
 .analytics-header .activity-refresh {
   margin-left: auto;
 }
@@ -63,9 +50,33 @@ body.light-mode .analytics-view {
 .analytics-period {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 28px;
-  margin-top: 24px;
+  gap: 6px;
+}
+
+.analytics-date {
+  width: 122px;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  color-scheme: dark;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+body.light-mode .analytics-date {
+  color-scheme: light;
+}
+
+.analytics-date:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* 打っている途中の、まだ反映していない日付 */
+.analytics-date:focus:invalid {
+  border-color: var(--warning);
 }
 
 .analytics-stack {
@@ -95,11 +106,19 @@ body.light-mode .analytics-view {
   color: var(--text-secondary);
 }
 
+/* 期間と使い方の指定。下の内訳を見ながら変えられるよう、スクロールしても上端に残す
+   （top は .analytics-view の上の余白を打ち消す値。0 だと余白から後ろの行が覗く） */
 .analytics-slice {
+  position: sticky;
+  top: -20px;
+  z-index: 3;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 14px;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+  padding: 6px 0;
+  background: var(--bg-primary);
 }
 
 .analytics-slice-project {
