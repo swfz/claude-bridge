@@ -8,8 +8,11 @@ import {
   longTurnsOf,
   modelRows,
   matchesSlice,
+  approvalRows,
+  approvalSummary,
   projectBusy,
   projectOptions,
+  skillRows,
   summarizeWeeks,
   weekHeatLevel,
 } from '../client/src/utils/analytics.js';
@@ -50,7 +53,16 @@ describe('buildWeekRows', () => {
 });
 
 describe('使い方の絞り込み', () => {
-  const cell = (extra) => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, ...extra });
+  const cell = (extra) => ({
+    stretches: [],
+    commits: 0,
+    prs: 0,
+    activeMs: 0,
+    models: {},
+    approvals: [],
+    skills: {},
+    ...extra,
+  });
   const W = '2026-11-16';
   const min = 60000;
   const analytics = {
@@ -67,6 +79,8 @@ describe('使い方の絞り込み', () => {
             prs: 1,
             activeMs: 5,
             models: { m: 10, 'adv|advisor': 3 },
+            approvals: [['merge', min]],
+            skills: { deliver: [2, 1] },
           }),
         },
       },
@@ -74,7 +88,15 @@ describe('使い方の絞り込み', () => {
         sessionId: 'b',
         cwd: '/w/app/.claude/worktrees/x',
         headless: true,
-        weeks: { [W]: cell({ stretches: [20 * min], activeMs: 7, models: { m: 1 } }) },
+        weeks: {
+          [W]: cell({
+            stretches: [20 * min],
+            activeMs: 7,
+            models: { m: 1 },
+            approvals: [['proceed', null]],
+            skills: { deliver: [0, 4] },
+          }),
+        },
       },
       {
         sessionId: 'c',
@@ -99,6 +121,9 @@ describe('使い方の絞り込み', () => {
       activeMs: 42,
       tokens: 11,
       models: { m: 11, 'adv|advisor': 3 },
+      approvals: 1,
+      approvalList: [['merge', min]],
+      skills: { deliver: [2, 5] },
     });
     assert.deepEqual(summarizeWeeks(null, { launch: 'all', project: '' }), []);
   });
@@ -136,6 +161,41 @@ describe('使い方の絞り込み', () => {
     ];
     const ids = (launch, project = '') => longTurnsOf(turns, MONDAY, { launch, project }).map((t) => t.sessionId);
     assert.deepEqual([ids('all'), ids('headless'), ids('all', 'other')], [['a'], ['b'], []]);
+  });
+});
+
+describe('承認だけの返事とスキル', () => {
+  it('承認を種類ごとに数え、待ち時間の分からないものは時間に入れない', () => {
+    const list = [
+      ['merge', 60000],
+      ['merge', 40 * 60000],
+      ['proceed', null],
+    ];
+    assert.deepEqual(
+      approvalRows(list).map((r) => [r.label, r.value]),
+      [
+        ['マージ', 2],
+        ['コミット・PR', 0],
+        ['着手・続行', 1],
+      ],
+    );
+    assert.equal(approvalSummary(list, 30), '指示の 10.0% · 返すまで中央値 21分 · 30 分以上 1 件');
+    assert.equal(approvalSummary([['proceed', null]], 4), '指示の 25.0%');
+    assert.deepEqual([approvalRows([]), approvalSummary(null, 0)], [[], '']);
+  });
+
+  it('スキルは多い順で、溢れた分をまとめる', () => {
+    const rows = skillRows({ a: [1, 0], b: [2, 3], c: [0, 2], d: [1, 1] }, 3);
+    assert.deepEqual(
+      rows.map((r) => [r.label, r.human, r.value]),
+      [
+        ['b', 2, 5],
+        ['c', 0, 2],
+        ['その他 2 件', 2, 3],
+      ],
+    );
+    assert.match(rows[0].title, /自分で呼んだ 2 回・Claude が呼んだ 3 回/);
+    assert.deepEqual(skillRows(undefined), []);
   });
 });
 

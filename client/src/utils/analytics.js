@@ -15,6 +15,16 @@ export const STRETCH_TITLE =
   '1 回の指示で Claude が動き続けた時間。質問への回答や許可を待った時間は除き、' +
   'サブエージェントに任せて待っていた時間は含む。claude -p は、絞り込みで選んだときだけ数える';
 
+export const APPROVAL_TITLE =
+  '「ok」「merge ok」のように、承認だけを返した 10 文字以内の指示。最初にどこまで任せるかを伝えておけば減らせる。' +
+  '何の承認かは、直前の Claude の応答の末尾から推定している';
+const APPROVAL_KINDS = [
+  ['merge', 'マージ'],
+  ['deliver', 'コミット・PR'],
+  ['proceed', '着手・続行'],
+];
+const LONG_WAIT_MS = 30 * 60000;
+
 export function dateKey(ms) {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
@@ -59,7 +69,18 @@ export function summarizeWeeks(analytics, slice) {
   const weeks = new Map(
     analytics.weeks.map((from) => [
       from,
-      { from, stretches: [], headlessTurns: 0, commits: 0, prs: 0, activeMs: 0, tokens: 0, models: {} },
+      {
+        from,
+        stretches: [],
+        headlessTurns: 0,
+        commits: 0,
+        prs: 0,
+        activeMs: 0,
+        tokens: 0,
+        models: {},
+        approvalList: [],
+        skills: {},
+      },
     ]),
   );
   for (const session of analytics.sessions) {
@@ -72,7 +93,15 @@ export function summarizeWeeks(analytics, slice) {
       week.activeMs += cell.activeMs;
       if (session.headless) week.headlessTurns += cell.stretches.length;
       // claude -p は人が間に入らないので、対話と一緒に見るときは連続稼働に混ぜない
-      if (!session.headless || slice.launch === 'headless') week.stretches.push(...cell.stretches);
+      if (!session.headless || slice.launch === 'headless') {
+        week.stretches.push(...cell.stretches);
+        week.approvalList.push(...cell.approvals);
+      }
+      for (const [name, [human, claude]] of Object.entries(cell.skills)) {
+        const counts = (week.skills[name] ||= [0, 0]);
+        counts[0] += human;
+        counts[1] += claude;
+      }
       for (const [model, tokens] of Object.entries(cell.models)) {
         week.models[model] = (week.models[model] || 0) + tokens;
         if (!model.endsWith('|advisor')) week.tokens += tokens;
@@ -88,6 +117,7 @@ export function summarizeWeeks(analytics, slice) {
     return {
       ...week,
       turns: stretches.length,
+      approvals: week.approvalList.length,
       longTurns: stretches.filter((ms) => ms >= LONG_TURN_MS).length,
       medianMs: median(stretches),
       buckets,
@@ -120,6 +150,9 @@ export function buildWeekRows({ heatmapDays, weeks, sliced = false, now = Date.n
       commits: stat ? stat.commits : null,
       prs: stat ? stat.prs : null,
       models: stat ? stat.models : null,
+      approvals: stat ? stat.approvals : null,
+      approvalList: stat ? stat.approvalList : null,
+      skills: stat ? stat.skills : null,
     };
   });
 }
@@ -187,6 +220,44 @@ export function modelRows(models) {
       return { key, label: `${shortModelName(model) || model}${advisor ? '（advisor）' : ''}`, title: model, value };
     })
     .sort((a, b) => b.value - a.value);
+}
+
+// 承認だけの返事を種類ごとに数える（種類の順は固定）。1 件も無ければ空
+export function approvalRows(list) {
+  if (!list?.length) return [];
+  return APPROVAL_KINDS.map(([key, label]) => ({
+    key,
+    label,
+    value: list.filter(([kind]) => kind === key).length,
+  }));
+}
+
+// 承認の割合と、返すまでの時間。待ち時間の分からないもの（Claude の作業中に送ったものなど）は時間に入れない
+export function approvalSummary(list, turns) {
+  if (!list?.length) return '';
+  const waits = list.map(([, ms]) => ms).filter((ms) => ms !== null);
+  const parts = [`指示の ${formatShare(list.length / turns)}`];
+  if (waits.length > 0) {
+    parts.push(`返すまで中央値 ${formatStretch(median(waits))}`);
+    parts.push(`30 分以上 ${waits.filter((ms) => ms >= LONG_WAIT_MS).length} 件`);
+  }
+  return parts.join(' · ');
+}
+
+// スキル別の回数（多い順）。human は自分で打った分で、残りは Claude が呼んだ分
+export function skillRows(skills, limit = 7) {
+  const rows = Object.entries(skills || {})
+    .map(([name, [human, claude]]) => ({ key: name, label: name, human, value: human + claude }))
+    .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+  const rest = rows.length > limit ? rows.splice(limit - 1) : [];
+  if (rest.length > 0) {
+    const sum = (key) => rest.reduce((total, row) => total + row[key], 0);
+    rows.push({ key: ' other', label: `その他 ${rest.length} 件`, human: sum('human'), value: sum('value') });
+  }
+  return rows.map((row) => ({
+    ...row,
+    title: `${row.label}\n自分で呼んだ ${row.human} 回・Claude が呼んだ ${row.value - row.human} 回`,
+  }));
 }
 
 // その週に始まった長い指示（絞り込みに合うもの。対話と一緒に見るときは claude -p を混ぜない）
