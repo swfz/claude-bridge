@@ -833,7 +833,8 @@ export default function HomeView({
           <HiddenNote count={hiddenOtherTabs.length} />
         </div>
       )}
-      {detailTarget && (
+      {/* 開いたまま共有モードにしたときも、センシティブ指定のものは隠す */}
+      {detailTarget && !(shareMode && isSensitive(sensitive, detailTarget.sessionId)) && (
         <SessionDetailDrawer
           target={detailTarget}
           data={sessionTurns}

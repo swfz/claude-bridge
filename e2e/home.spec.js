@@ -208,6 +208,30 @@ test.describe('ホーム画面', () => {
     await expect(peek).toHaveCount(0);
   });
 
+  test('詳細を開いたまま共有モードにすると、センシティブ指定のセッションの詳細は隠れる', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-08-10T09:30:00.000Z'));
+    await page.addInitScript(() =>
+      localStorage.setItem('homeSensitiveSessions', JSON.stringify(['e2e-fixture-session-1', 'e2e-fixture-session-2'])),
+    );
+    await page.goto('/');
+    const detail = page.locator('.session-detail');
+
+    const row = page.locator('.home-row', { hasText: 'second-project' });
+    await row.hover();
+    await row.getByRole('button', { name: '詳細' }).click();
+    await expect(detail).toBeVisible();
+    await page.keyboard.press('Alt+Shift+S');
+    await expect(detail).toHaveCount(0);
+    await page.keyboard.press('Alt+Shift+S');
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: 'Analytics' }).click();
+    await page.locator(`.cal-seg[title*="${FIXTURE_TITLE}"]`).click({ timeout: 30_000 });
+    await expect(detail).toBeVisible();
+    await page.keyboard.press('Alt+Shift+S');
+    await expect(detail).toHaveCount(0);
+  });
+
   // 帯のクリックは readonly セッションを開く（サーバーにセッションが残る）ので、このファイルの最後に置く
   test('Analytics のカレンダーで fixture の活動が帯として出て、クリックで詳細から閲覧が開く', async ({ page }) => {
     // fixture は 2026-08-10 の活動。どの TZ でもその週が「今週」になる時刻に固定する

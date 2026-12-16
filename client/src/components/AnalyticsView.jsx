@@ -21,7 +21,7 @@ import {
   formatDuration,
   formatTokens,
 } from '../utils/heatmap.js';
-import { splitSensitive } from '../utils/sensitiveSessions.js';
+import { isSensitive, splitSensitive } from '../utils/sensitiveSessions.js';
 import { openSessionTarget } from '../utils/openSession.js';
 import CalendarView from './CalendarView.jsx';
 import SessionDetailDrawer from './SessionDetailDrawer.jsx';
@@ -346,7 +346,8 @@ export default function AnalyticsView({
         ))}
       </section>
 
-      {detailTarget && (
+      {/* 開いたまま共有モードにしたときも、センシティブ指定のものは隠す */}
+      {detailTarget && !(shareMode && isSensitive(sensitive, detailTarget.sessionId)) && (
         <SessionDetailDrawer
           target={detailTarget}
           data={sessionTurns}
