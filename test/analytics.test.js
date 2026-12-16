@@ -149,22 +149,26 @@ describe('getAnalytics', () => {
       jsonl([{ ...prompt(0), entrypoint: 'sdk-cli' }, reply(1), pr, prompt(-60 * 24 * 7), reply(-60 * 24 * 7 + 1)]),
     );
 
-    const options = { dir, cacheFile, now: BASE + 60 * MIN };
+    const options = { dir, cacheFile, activityCacheFile: join(root, 'activity.json'), now: BASE + 60 * MIN };
     const first = await getAnalytics(options);
     assert.equal(first.weeks.length, 12);
-    const week = first.weeks.at(-1);
-    assert.equal(week.from, '2026-11-16');
-    assert.deepEqual(week.buckets, [0, 0, 0, 1, 0]);
-    assert.equal(week.longTurns, 1);
-    assert.equal(week.medianMs, 20 * MIN);
-    assert.equal(week.headlessTurns, 1);
-    assert.equal(week.prs, 1);
-    assert.equal(first.weeks.at(-2).headlessTurns, 1);
+    assert.equal(first.weeks.at(-1), '2026-11-16');
+    const sessionOf = (data, id) => data.sessions.find((s) => s.sessionId === id);
+    const main1 = sessionOf(first, 'sess-1');
+    assert.deepEqual([main1.cwd, main1.projectDir, main1.headless], ['/home/me/app', '-home-me-app', false]);
+    const week = main1.weeks['2026-11-16'];
+    assert.deepEqual(week.stretches, [20 * MIN]);
+    // 同じ PR は最初に出たセッションでだけ数える
+    const headless = sessionOf(first, 'sess-2');
+    assert.equal(headless.headless, true);
+    assert.equal(week.prs + headless.weeks['2026-11-16'].prs, 1);
+    assert.deepEqual(headless.weeks['2026-11-09'].stretches, [MIN]);
     assert.deepEqual(first.longTurns, [
       {
         sessionId: 'sess-1',
         projectDir: '-home-me-app',
         cwd: '/home/me/app',
+        headless: false,
         startMs: BASE,
         activeMs: 20 * MIN,
         prompt: '任せた',
@@ -173,12 +177,35 @@ describe('getAnalytics', () => {
     assert.equal((await stat(cacheFile)).mode & 0o777, 0o600);
 
     // 書きかけの行は次回に回す
+    const stretches = async () => sessionOf(await getAnalytics(options), 'sess-1').weeks['2026-11-16'].stretches;
     const line = JSON.stringify(reply(25));
     await appendFile(main, line.slice(0, 20));
-    assert.equal((await getAnalytics(options)).weeks.at(-1).medianMs, 20 * MIN);
+    assert.deepEqual(await stretches(), [20 * MIN]);
     await appendFile(main, `${line.slice(20)}\n${JSON.stringify(prompt(30))}\n${JSON.stringify(reply(31))}\n`);
-    const last = (await getAnalytics(options)).weeks.at(-1);
-    assert.deepEqual(last.buckets, [0, 1, 0, 1, 0]);
-    assert.equal(last.medianMs, 13 * MIN);
+    assert.deepEqual(await stretches(), [25 * MIN, MIN]);
+  });
+
+  it('サブエージェントのトークンと稼働は親のセッションに足す', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
+    const dir = join(root, 'projects');
+    const sub = join(dir, '-p', 'sess-1', 'subagents');
+    await mkdir(sub, { recursive: true });
+    const used = (min, id) => ({ ...reply(min, { id, model: 'm', usage: { input_tokens: 5 } }), requestId: id });
+    await writeFile(
+      join(dir, '-p', 'sess-1.jsonl'),
+      jsonl([{ ...prompt(0), entrypoint: 'sdk-cli', cwd: '/w/p' }, used(1, 'a')]),
+    );
+    await writeFile(join(sub, 'agent-x.jsonl'), jsonl([{ ...prompt(1), cwd: '/w/other' }, used(3, 'b')]));
+    const data = await getAnalytics({
+      dir,
+      cacheFile: join(root, 'c.json'),
+      activityCacheFile: join(root, 'a.json'),
+      now: BASE + 60 * MIN,
+    });
+    assert.equal(data.sessions.length, 1);
+    const [session] = data.sessions;
+    assert.deepEqual([session.cwd, session.headless], ['/w/p', true]);
+    assert.deepEqual(session.weeks['2026-11-16'].models, { m: 10 });
+    assert.equal(session.weeks['2026-11-16'].activeMs, 3 * MIN);
   });
 });

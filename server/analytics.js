@@ -1,7 +1,7 @@
 import { createReadStream, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { basename, dirname, join, relative, sep } from 'path';
 import { CLAUDE_PROJECTS_DIR, extractTextContent, injectedSenderOf, parseTaskNotifications } from './jsonl-utils.js';
-import { collectJsonlFiles, localDateKey } from './activity-heatmap.js';
+import { collectJsonlFiles, getSessionActiveMs, localDateKey } from './activity-heatmap.js';
 import { parseCommitSubjects, turnPrompt } from './session-turns.js';
 import { DATA_DIR } from './storage.js';
 
@@ -17,8 +17,6 @@ const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 export const ANALYTICS_WEEKS = 12;
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
-// 連続稼働時間の分布の区切り（未満）。最後の区分は上限なし
-export const STRETCH_BOUNDS_MS = [1, 5, 15, 60].map((m) => m * 60 * 1000);
 // レコードの間隔を稼働とみなす上限。Bash の上限（10 分）に合わせる。PC のスリープや、判定の記録の無い
 // 古いログの許可待ちで膨らむのを防ぐ。前景のサブエージェントを待っている間は長くて当然なので上限をかけない
 export const MAX_GAP_MS = 10 * 60 * 1000;
@@ -242,79 +240,96 @@ function buildWeeks(now, count) {
   return Array.from({ length: count }, (_, i) => {
     const date = weekStart(now);
     date.setDate(date.getDate() - (count - 1 - i) * 7);
-    return {
-      from: localDateKey(date),
-      fromMs: date.getTime(),
-      turns: 0,
-      longTurns: 0,
-      medianMs: null,
-      buckets: new Array(STRETCH_BOUNDS_MS.length + 1).fill(0),
-      headlessTurns: 0,
-      commits: 0,
-      prs: 0,
-      models: {},
-    };
+    return { from: localDateKey(date), fromMs: date.getTime() };
   });
 }
 
-const bucketOf = (ms) => {
-  const index = STRETCH_BOUNDS_MS.findIndex((bound) => ms < bound);
-  return index === -1 ? STRETCH_BOUNDS_MS.length : index;
-};
+const emptyWeek = () => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {} });
 
-function median(values) {
-  if (values.length === 0) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
-}
-
-function summarize(dir, files, now, weekCount) {
+// セッション × 週の内訳にする。画面が使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
+// 足し合わせられない中央値などはここでは出さない
+function summarize(dir, files, activeSessions, now, weekCount) {
   const weeks = buildWeeks(now, weekCount);
-  const weekOf = (ms) => weeks.findLast((week) => ms >= week.fromMs);
-  const weekByKey = new Map(weeks.map((week) => [week.from, week]));
-  const stretches = new Map(weeks.map((week) => [week, []]));
-  const longTurns = [];
-  const prs = {};
+  const weekOf = (ms) => weeks.findLast((week) => ms >= week.fromMs)?.from;
+  const known = new Set(weeks.map((week) => week.from));
+  const weekOfDate = (date) => {
+    const key = localDateKey(weekStart(new Date(`${date}T00:00:00`)));
+    return known.has(key) ? key : undefined;
+  };
+  const sessions = new Map();
+  const sessionOf = (sessionId, projectDir) => {
+    let session = sessions.get(sessionId);
+    if (!session) {
+      session = { sessionId, projectDir, cwd: null, headless: false, weeks: {} };
+      sessions.set(sessionId, session);
+    }
+    return session;
+  };
+  const cellOf = (session, week) => (week ? (session.weeks[week] ||= emptyWeek()) : null);
+  const longTurns = { interactive: [], headless: [] };
+  const prs = new Map();
 
-  for (const [path, entry] of Object.entries(files)) {
-    const [projectDir] = relative(dir, path).split(sep);
-    const sessionId = basename(path, '.jsonl');
+  // 本体を先に見る（cwd と対話 / claude -p の別は本体のものを使う）
+  const entries = Object.entries(files)
+    .map(([path, entry]) => ({ parts: relative(dir, path).split(sep), entry }))
+    .sort((a, b) => a.parts.length - b.parts.length);
+  for (const { parts, entry } of entries) {
+    const [projectDir] = parts;
+    const sessionId = basename(parts[1], '.jsonl');
+    const isNew = !sessions.has(sessionId);
+    const session = sessionOf(sessionId, projectDir);
+    if (isNew) {
+      session.cwd = entry.cwd;
+      session.headless = entry.headless === true;
+    }
     const open = toTurn(entry.open);
-    for (const [start, active, prompt] of open ? [...entry.turns, open] : entry.turns) {
-      const week = weekOf(start);
-      if (!week) continue;
-      // claude -p は人が間に入らないので、分布には混ぜず件数だけ出す
-      if (entry.headless) {
-        week.headlessTurns += 1;
-        continue;
-      }
-      week.turns += 1;
-      week.buckets[bucketOf(active)] += 1;
-      stretches.get(week).push(active);
-      if (active < LONG_TURN_MS) continue;
-      week.longTurns += 1;
-      longTurns.push({ sessionId, projectDir, cwd: entry.cwd, startMs: start, activeMs: active, prompt });
+    for (const [startMs, activeMs, prompt] of open ? [...entry.turns, open] : entry.turns) {
+      const cell = cellOf(session, weekOf(startMs));
+      if (!cell) continue;
+      cell.stretches.push(activeMs);
+      if (activeMs < LONG_TURN_MS) continue;
+      const { cwd, headless } = session;
+      longTurns[headless ? 'headless' : 'interactive'].push({
+        sessionId,
+        projectDir,
+        cwd,
+        headless,
+        startMs,
+        activeMs,
+        prompt,
+      });
     }
     for (const ms of entry.commits) {
-      const week = weekOf(ms);
-      if (week) week.commits += 1;
+      const cell = cellOf(session, weekOf(ms));
+      if (cell) cell.commits += 1;
     }
-    for (const [url, ms] of Object.entries(entry.prs)) prs[url] = Math.min(prs[url] ?? ms, ms);
+    for (const [url, ms] of Object.entries(entry.prs)) {
+      if (!(prs.get(url)?.ms <= ms)) prs.set(url, { ms, session });
+    }
     for (const [date, models] of Object.entries(entry.tokens)) {
-      const week = weekByKey.get(localDateKey(weekStart(new Date(`${date}T00:00:00`))));
-      if (!week) continue;
-      for (const [model, tokens] of Object.entries(models)) week.models[model] = (week.models[model] || 0) + tokens;
+      const cell = cellOf(session, weekOfDate(date));
+      if (!cell) continue;
+      for (const [model, tokens] of Object.entries(models)) cell.models[model] = (cell.models[model] || 0) + tokens;
     }
   }
-  // 同じ PR は複数のセッションに出るので、最初に出た週に 1 回だけ数える
-  for (const ms of Object.values(prs)) {
-    const week = weekOf(ms);
-    if (week) week.prs += 1;
+  // 同じ PR は複数のセッションに出るので、最初に出たセッション・週で 1 回だけ数える
+  for (const { ms, session } of prs.values()) {
+    const cell = cellOf(session, weekOf(ms));
+    if (cell) cell.prs += 1;
   }
-  for (const [week, values] of stretches) week.medianMs = median(values);
-  longTurns.sort((a, b) => b.startMs - a.startMs);
-  return { weeks, longTurns: longTurns.slice(0, LONG_TURNS_MAX) };
+  for (const { sessionId, projectDir, days } of activeSessions) {
+    for (const [date, ms] of Object.entries(days)) {
+      const week = weekOfDate(date);
+      if (week) cellOf(sessionOf(sessionId, projectDir), week).activeMs += ms;
+    }
+  }
+  return {
+    weeks: weeks.map((week) => week.from),
+    sessions: [...sessions.values()].filter((session) => Object.keys(session.weeks).length > 0),
+    longTurns: Object.values(longTurns).flatMap((turns) =>
+      turns.sort((a, b) => b.startMs - a.startMs).slice(0, LONG_TURNS_MAX),
+    ),
+  };
 }
 
 async function refresh({ dir, cacheFile, now, weeks }) {
@@ -345,6 +360,7 @@ let inflight = null;
 export async function getAnalytics({
   dir = CLAUDE_PROJECTS_DIR,
   cacheFile = CACHE_FILE,
+  activityCacheFile,
   now = Date.now(),
   weeks = ANALYTICS_WEEKS,
 } = {}) {
@@ -352,6 +368,9 @@ export async function getAnalytics({
   inflight ||= refresh({ dir, cacheFile, now, weeks }).finally(() => {
     inflight = null;
   });
-  const files = await inflight;
-  return { ...summarize(dir, files, now, weeks), generatedAt: new Date(now).toISOString() };
+  const [files, activeSessions] = await Promise.all([
+    inflight,
+    getSessionActiveMs({ dir, cacheFile: activityCacheFile }),
+  ]);
+  return { ...summarize(dir, files, activeSessions, now, weeks), generatedAt: new Date(now).toISOString() };
 }

@@ -379,13 +379,18 @@ TUI の補完はブラウザからは使えないので、入力欄でスキル�
 サイドバーの「Analytics」（Home の下）で開く、稼働の振り返りの画面。主役は消費ではなく「1 回の指示で Claude がどれだけ走れたか」で、長く任せられているかを週ごとに見る。`showHome` の間に出す画面を `homePage`（localStorage。`home` / `analytics`）で切り替える。
 
 - **見る週を 1 つ選ぶ**（ヒートマップのマスのクリックか見出しの ◀ ▶。保存しない）と、数字・カレンダー・内訳・長く走れた指示がその週に揃う。上から 12 週のヒートマップ（指標 × 週。15 分以上の指示・AI 稼働・PR・トークン。単位が違うので濃さは行ごとに最大の週を基準にした 5 段階で、マスに値を書く。今週は「途中」と添える。色はデザインシステム「shell」の決まりに合わせたピンクの濃淡で、`.analytics-view` の中だけ `--heat-*` を上書きする。内訳の棒も同じ色）、選んだ週の数字（前週を添える）、週間カレンダー、プロジェクト別の AI 稼働・連続稼働の分布・モデル別のトークン、15 分以上走れた指示の一覧（クリックでセッション詳細）
-- **データ源は 3 つ**: `activity_heatmap`（AI 稼働・トークン）、`activity_calendar`（カレンダーとプロジェクト別）、`get_analytics` → `analytics {weeks, longTurns, generatedAt}`（`server/analytics.js`）。12 週より前の週は前の 2 つで分かるものだけ出す
+- **データ源は 3 つ**: `activity_heatmap`（AI 稼働・トークン）、`activity_calendar`（カレンダーとプロジェクト別）、`get_analytics` → `analytics {weeks: [週の月曜], sessions: [{sessionId, projectDir, cwd, headless, weeks: {<月曜>: {stretches, commits, prs, activeMs, models}}}], longTurns, generatedAt}`（`server/analytics.js`）。12 週より前の週は前の 2 つで分かるものだけ出す
+- **使い方の絞り込み**（見出しの下の 1 行。起動のしかた「すべて / 対話 / claude -p」とプロジェクト。保存しない）はこの画面の全部の表示に効く。サーバーはセッション × 週の内訳を返し、足し合わせ・中央値・分布は `utils/analytics.js` の `summarizeWeeks()` が画面側で計算する（条件を変えても取り直さない）
+  - 「すべて」では指示の数・連続稼働・長く走れた指示に `claude -p` を混ぜない（人が間に入らないため）。「claude -p」を選んだときだけその分を数える
+  - 稼働とトークンは、絞り込んでいなければヒートマップの値、絞り込み中は内訳の合計（`getSessionActiveMs()`。「すべて」の合計はヒートマップと一致する）。そのため絞り込み中は 12 週より前の週の稼働・トークンが出ない
+  - `claude -p` かどうかは `entrypoint` が `sdk` で始まるかで、カレンダーのセッションにも `headless` を付ける。プロジェクトは `projectOf()`（worktree は元のリポジトリ）
+  - 共有モードでは、センシティブ指定のセッションしか無いプロジェクトを選択肢に出さない（選択中なら「すべて」に戻る）
 - **連続稼働時間の数え方**（`accumulateRecord()`）: 指示の区切りは `turnPrompt()`。レコードの間隔を足していき、次の指示で確定する
   - 質問（AskUserQuestion / ExitPlanMode）への回答と、人が許可・拒否したツール（`permissionDecision.source` が `user` で始まる）の間隔は足さない
   - 1 つの間隔は 10 分まで（スリープや、判定の記録の無い 2026-10-07 以前の許可待ちで膨らませないため）。前景のサブエージェントを待っている間は上限をかけない
   - ターンの終了（`turn_duration` か、応答の `stop_reason: "end_turn"`。前者が書かれないターンがある）の後は、サブエージェントの報告で起きたときだけ間隔を足す。シェルの終了・スケジュールで起きた分は足さない
-  - 応答の無かった指示と `/branch` の複製は数えない。`claude -p`（entrypoint が `sdk` で始まる）は分布に混ぜず件数だけ出す
-- 成果は、成功した `git commit` の数と `pr-link` の URL（重複を除き、最初に出た週に 1 回）。トークンの advisor 分は `usage.iterations` にしか無いので、モデル別でだけ別の行にする（トークンの合計には入らない）
+  - 応答の無かった指示と `/branch` の複製は数えない。`claude -p` の扱いは上の「使い方の絞り込み」
+- 成果は、成功した `git commit` の数と `pr-link` の URL（重複を除き、最初に出たセッション・週に 1 回）。トークンの advisor 分は `usage.iterations` にしか無いので、モデル別でだけ別の行にする（トークンの合計には入らない）
 - 指示の文面は 15 分以上のものと進行中のものだけを 120 文字までキャッシュに残す。共有モードではセンシティブ指定のセッションをカレンダー・プロジェクト別・長く走れた指示から外す（週の合計値には含む）
 - 後から届く値で位置を動かさないよう、12 週の枠・数字・凡例・内訳の高さは未取得でも確保する
 - **レート制限の使用率の履歴**は statusLine tee が `<dataDir>/rate-limits-history.jsonl` に溜めている（画面にはまだ出していない）
@@ -424,7 +429,7 @@ TUI の補完はブラウザからは使えないので、入力欄でスキル�
 - `cwd` は projectDir 名から復元するとディレクトリ名のハイフンが壊れる（`claude-bridge` → `claude/bridge`）ため、JSONL に書かれた `cwd` を優先する。resume の起動先になるので重要
 - どちらの一覧にも紐づかないタブ（期間外のセッションを閲覧で開いた・終了したタブ）は最下段の「その他の開いているタブ」に出す
 - **最上段の活動パネル**: `list_activity_heatmap {days}` → `activity_heatmap {days, total, generatedAt}`（`server/activity-heatmap.js`）。直近 365 日を草 / 棒（日別・週別・月別）/ 曜日別で見せ、メッセージ数・トークン数・AI 稼働時間（`activeMs`。週間カレンダーと同じ数え方）を切り替えられ、棒ビューでは 3 つを縦に並べられる（ビューを変えてもサーバーには取りに行かない。どれも同じ 365 日分から計算する）。棒・升目のクリックは下段の期間絞り込みになる。取得はホームを開いた時と「更新」時だけ（直近一覧と同じ理由）。**セッション一覧のどのセクションにも属さない全体の指標なので、見出しより前・画面の最上段に置く**。共有モードでもパスは出ないので隠していない
-- **週間カレンダー**: `list_activity_calendar {fromMs, toMs}` → `activity_calendar {fromMs, toMs, slotMs, sessions: [{sessionId, projectDir, cwd, title, slots}]}`。期間はローカル日付ではなく ms で渡す（日の区切りはクライアントのローカル時刻で決めるため）。サーバーは `sanitizeCalendarRange()` で数値・`from < to`・31 日以内を検証。App は最後に要求した `fromMs` を覚え、食い違う応答（週送りの連打で遅れて届いた古い週）は捨てる
+- **週間カレンダー**: `list_activity_calendar {fromMs, toMs}` → `activity_calendar {fromMs, toMs, slotMs, sessions: [{sessionId, projectDir, cwd, headless, title, slots}]}`。期間はローカル日付ではなく ms で渡す（日の区切りはクライアントのローカル時刻で決めるため）。サーバーは `sanitizeCalendarRange()` で数値・`from < to`・31 日以内を検証。App は最後に要求した `fromMs` を覚え、食い違う応答（週送りの連打で遅れて届いた古い週）は捨てる
 - ホーム表示は `showHome` state（localStorage 記憶）。`activeSessionId` は保持したまま切り替えるため Home ⇄ 作業中タブを往復できる。起動中一覧はホーム表示中のみ 5 秒間隔でポーリングし、直近一覧はホームを開いた時・日数変更時・「更新」時だけ取得する（JSONL 全走査のため）
 
 ### 選択肢プロンプト（AskUserQuestion / ツール許可 / trust 確認）への回答

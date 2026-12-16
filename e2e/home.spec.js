@@ -232,6 +232,85 @@ test.describe('ホーム画面', () => {
     await expect(detail).toHaveCount(0);
   });
 
+  test('Analytics を起動のしかたとプロジェクトで絞り込むと、数字とカレンダーが揃って変わり、位置は動かない', async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date('2026-08-10T09:30:00.000Z'));
+    // fixture の活動はサーバーの「直近 12 週」に入らないので、集計の応答だけ差し替える
+    const cell = (minutes, activeMs) => ({
+      stretches: minutes.map((m) => m * 60_000),
+      commits: 0,
+      prs: 0,
+      activeMs,
+      models: {},
+    });
+    const session = (sessionId, project, headless, week) => ({
+      sessionId,
+      projectDir: `-home-e2e-${project}`,
+      cwd: `/home/e2e/${project}`,
+      headless,
+      weeks: { '2026-08-10': week },
+    });
+    await page.routeWebSocket(/.*/, (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((message) => {
+        if (!String(message).startsWith('{"type":"analytics"')) return ws.send(message);
+        ws.send(
+          JSON.stringify({
+            type: 'analytics',
+            weeks: ['2026-08-03', '2026-08-10'],
+            sessions: [
+              session('e2e-fixture-session-1', 'fixture-project', false, cell([1, 20], 3_600_000)),
+              session('x', 'cron-project', true, cell([2, 2, 2], 7_200_000)),
+            ],
+            longTurns: [],
+            generatedAt: '2026-08-10T09:30:00.000Z',
+          }),
+        );
+      });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Analytics' }).click();
+    const view = page.locator('.analytics-view');
+    const tile = (metric) => view.locator(`.analytics-tile[data-metric="${metric}"] .analytics-tile-value`);
+    const project = view.getByLabel('プロジェクト', { exact: true });
+    const launch = view.getByRole('group', { name: '起動のしかた' });
+    const positions = () =>
+      page.evaluate(() =>
+        ['.analytics-slice', '.analytics-heat', '.analytics-tiles', '.cal-scroll', '.analytics-blocks'].map((s) => {
+          const { top, height } = globalThis.document.querySelector(s).getBoundingClientRect();
+          return [s, top, height];
+        }),
+      );
+
+    await expect(tile('turns')).toHaveText('2');
+    await expect(view.locator('.cal-seg')).not.toHaveCount(0, { timeout: 30_000 });
+    const before = await positions();
+
+    await launch.getByRole('button', { name: 'claude -p' }).click();
+    await expect(tile('turns')).toHaveText('3');
+    await expect(tile('activeMs')).toHaveText('2.0h');
+    await expect(view.locator('.cal-count')).toHaveText('0 セッション');
+    expect(await positions()).toEqual(before);
+
+    await project.selectOption('fixture-project');
+    await expect(tile('turns')).toHaveText('0');
+    await launch.getByRole('button', { name: '対話' }).click();
+    await expect(tile('turns')).toHaveText('2');
+    await expect(tile('activeMs')).toHaveText('1.0h');
+    await expect(view.locator('.cal-count')).toHaveText('1 セッション');
+    expect(await positions()).toEqual(before);
+
+    // 共有モードでは、センシティブ指定のセッションしか無いプロジェクトを選択肢に出さず、選択も外れる
+    await page.evaluate(() => localStorage.setItem('homeSensitiveSessions', JSON.stringify(['e2e-fixture-session-1'])));
+    await page.reload();
+    await expect(project.locator('option')).toHaveText(['すべてのプロジェクト', 'cron-project', 'fixture-project']);
+    await project.selectOption('fixture-project');
+    await page.keyboard.press('Alt+Shift+S');
+    await expect(project.locator('option')).toHaveText(['すべてのプロジェクト', 'cron-project']);
+    await expect(project).toHaveValue('');
+  });
+
   // 帯のクリックは readonly セッションを開く（サーバーにセッションが残る）ので、このファイルの最後に置く
   test('Analytics のカレンダーで fixture の活動が帯として出て、クリックで詳細から閲覧が開く', async ({ page }) => {
     // fixture は 2026-08-10 の活動。どの TZ でもその週が「今週」になる時刻に固定する

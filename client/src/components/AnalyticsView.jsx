@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TbRefresh } from 'react-icons/tb';
 import {
   STRETCH_LABELS,
+  LAUNCHES,
   STRETCH_TITLE,
+  matchesSlice,
+  projectOptions,
+  summarizeWeeks,
   weekHeatLevel,
   buildWeekRows,
   formatShare,
@@ -64,10 +68,15 @@ const TILES = [
     key: 'longShare',
     label: '15 分以上走れた指示',
     format: formatShare,
-    title: `対話の指示のうち、15 分以上動き続けたものの割合\n${STRETCH_TITLE}`,
+    title: `指示のうち、15 分以上動き続けたものの割合\n${STRETCH_TITLE}`,
   },
   { key: 'medianMs', label: '1 指示の連続稼働', format: formatStretch, title: `中央値\n${STRETCH_TITLE}` },
-  { key: 'turns', label: '指示', format: orDash(formatCount), title: '対話で出した指示の数（claude -p は含めない）' },
+  {
+    key: 'turns',
+    label: '指示',
+    format: orDash(formatCount),
+    title: '指示の数。claude -p は、絞り込みで選んだときだけ数える',
+  },
   { key: 'headlessTurns', label: 'claude -p', format: orDash(formatCount), title: '定期実行などの非対話で動いた回数' },
   PRS,
   {
@@ -122,6 +131,41 @@ function WeekHeatmap({ rows, weekStartMs, thisWeek, onSelectWeek }) {
   );
 }
 
+// 使い方の絞り込み。選択肢が届いても動かないよう、プルダウンの幅は固定する
+function SliceBar({ launch, onLaunch, project, onProject, projects }) {
+  return (
+    <div className="analytics-slice">
+      <div className="activity-segmented" role="group" aria-label="起動のしかた">
+        {LAUNCHES.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            className={`activity-segment${launch === item.key ? ' active' : ''}`}
+            aria-pressed={launch === item.key}
+            title={item.title}
+            onClick={() => onLaunch(item.key)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      <select
+        className={`analytics-slice-project${project ? ' active' : ''}`}
+        aria-label="プロジェクト"
+        value={project}
+        onChange={(e) => onProject(e.target.value)}
+      >
+        <option value="">すべてのプロジェクト</option>
+        {projects.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 function BarList({ title, hint, items, format, empty }) {
   const max = Math.max(0, ...items.map((item) => item.value));
   return (
@@ -148,7 +192,8 @@ function BarList({ title, hint, items, format, empty }) {
 }
 
 // Analytics 画面。稼働の振り返りが主役で、見る週を 1 つ選ぶと数字・カレンダー・内訳がその週に揃う。
-// 週はヒートマップのマスのクリックか、見出しの ◀ ▶ で選ぶ（その場限りなので保存しない）
+// 週はヒートマップのマスのクリックか、見出しの ◀ ▶ で選ぶ。使い方の絞り込みは全部の表示に効く
+// （どちらもその場限りなので保存しない）
 export default function AnalyticsView({
   analytics,
   analyticsLoading,
@@ -173,6 +218,8 @@ export default function AnalyticsView({
   onDismissError,
 }) {
   const [weekStartMs, setWeekStartMs] = useState(() => startOfWeek(Date.now()));
+  const [launch, setLaunch] = useState('all');
+  const [selectedProject, setSelectedProject] = useState('');
   const [detailTarget, setDetailTarget] = useState(null);
   const closeDetail = useCallback(() => setDetailTarget(null), []);
 
@@ -194,31 +241,39 @@ export default function AnalyticsView({
     requestWeek();
   };
 
+  // 共有モードでは、センシティブ指定のセッションしか無いプロジェクトの名前を選択肢に出さない
+  const projectNames = useMemo(() => {
+    const all = analytics?.sessions;
+    return projectOptions(shareMode ? splitSensitive(all, sensitive).visible : all);
+  }, [analytics, shareMode, sensitive]);
+  const project = projectNames.includes(selectedProject) ? selectedProject : '';
+  const slice = useMemo(() => ({ launch, project }), [launch, project]);
+  const sliced = launch !== 'all' || project !== '';
+  const weeks = useMemo(() => summarizeWeeks(analytics, slice), [analytics, slice]);
+
   const thisWeek = startOfWeek(Date.now());
   const rows = useMemo(
     // 週が変わったら（開いたまま月曜を迎えたら）作り直す
-    () => buildWeekRows({ heatmapDays: heatmap?.days, weeks: analytics?.weeks, now: thisWeek }),
-    [heatmap, analytics, thisWeek],
+    () => buildWeekRows({ heatmapDays: heatmap?.days, weeks, sliced, now: thisWeek }),
+    [heatmap, weeks, sliced, thisWeek],
   );
   // 選んだ週と前の週。推移の範囲（12 週）より前の週でも、ヒートマップにある値（稼働・トークン）は出す
   const [previous, current] = useMemo(
-    () => buildWeekRows({ heatmapDays: heatmap?.days, weeks: analytics?.weeks, now: weekStartMs, count: 2 }),
-    [heatmap, analytics, weekStartMs],
+    () => buildWeekRows({ heatmapDays: heatmap?.days, weeks, sliced, now: weekStartMs, count: 2 }),
+    [heatmap, weeks, sliced, weekStartMs],
   );
   const beforeRange = weekStartMs < rows[0].startMs;
 
   // 共有モードではセンシティブ指定のセッションを出さない（タイトル・指示・パスが見えるため）
-  const visibleCalendar = useMemo(
-    () =>
-      shareMode && calendar
-        ? { ...calendar, sessions: splitSensitive(calendar.sessions, sensitive).visible }
-        : calendar,
-    [calendar, shareMode, sensitive],
-  );
+  const visibleCalendar = useMemo(() => {
+    if (!calendar) return calendar;
+    const shown = shareMode ? splitSensitive(calendar.sessions, sensitive).visible : calendar.sessions;
+    return { ...calendar, sessions: shown.filter((session) => matchesSlice(session, slice)) };
+  }, [calendar, shareMode, sensitive, slice]);
   const longTurns = useMemo(() => {
-    const turns = longTurnsOf(analytics?.longTurns, weekStartMs);
+    const turns = longTurnsOf(analytics?.longTurns, weekStartMs, slice);
     return shareMode ? splitSensitive(turns, sensitive).visible : turns;
-  }, [analytics, weekStartMs, shareMode, sensitive]);
+  }, [analytics, weekStartMs, shareMode, sensitive, slice]);
 
   const weekCalendar = visibleCalendar?.fromMs === weekStartMs ? visibleCalendar : null;
   const projects = useMemo(
@@ -282,6 +337,14 @@ export default function AnalyticsView({
           </button>
         </div>
       )}
+
+      <SliceBar
+        launch={launch}
+        onLaunch={setLaunch}
+        project={project}
+        onProject={setSelectedProject}
+        projects={projectNames}
+      />
 
       <WeekHeatmap rows={rows} weekStartMs={weekStartMs} thisWeek={thisWeek} onSelectWeek={setWeekStartMs} />
 

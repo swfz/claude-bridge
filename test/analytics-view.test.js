@@ -7,7 +7,10 @@ import {
   formatStretch,
   longTurnsOf,
   modelRows,
+  matchesSlice,
   projectBusy,
+  projectOptions,
+  summarizeWeeks,
   weekHeatLevel,
 } from '../client/src/utils/analytics.js';
 import { openSessionTarget } from '../client/src/utils/openSession.js';
@@ -43,6 +46,96 @@ describe('buildWeekRows', () => {
         [3, 0.25],
       ],
     );
+  });
+});
+
+describe('使い方の絞り込み', () => {
+  const cell = (extra) => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, ...extra });
+  const W = '2026-11-16';
+  const min = 60000;
+  const analytics = {
+    weeks: ['2026-11-09', W],
+    sessions: [
+      {
+        sessionId: 'a',
+        cwd: '/w/app',
+        headless: false,
+        weeks: {
+          [W]: cell({
+            stretches: [min / 2, 15 * min, 70 * min],
+            commits: 2,
+            prs: 1,
+            activeMs: 5,
+            models: { m: 10, 'adv|advisor': 3 },
+          }),
+        },
+      },
+      {
+        sessionId: 'b',
+        cwd: '/w/app/.claude/worktrees/x',
+        headless: true,
+        weeks: { [W]: cell({ stretches: [20 * min], activeMs: 7, models: { m: 1 } }) },
+      },
+      {
+        sessionId: 'c',
+        cwd: '/w/other',
+        headless: false,
+        weeks: { [W]: cell({ stretches: [3 * min], activeMs: 30 }) },
+      },
+    ],
+  };
+  const last = (launch, project = '') => summarizeWeeks(analytics, { launch, project }).at(-1);
+
+  it('すべては稼働とトークンに claude -p を含み、連続稼働には混ぜない', () => {
+    assert.deepEqual(last('all'), {
+      from: W,
+      turns: 4,
+      longTurns: 2,
+      medianMs: 9 * min,
+      buckets: [1, 1, 0, 1, 1],
+      headlessTurns: 1,
+      commits: 2,
+      prs: 1,
+      activeMs: 42,
+      tokens: 11,
+      models: { m: 11, 'adv|advisor': 3 },
+    });
+    assert.deepEqual(summarizeWeeks(null, { launch: 'all', project: '' }), []);
+  });
+
+  it('claude -p を選ぶとその分の連続稼働を数え、プロジェクトと組み合わせられる', () => {
+    const headless = last('headless');
+    assert.deepEqual([headless.turns, headless.longTurns, headless.activeMs], [1, 1, 7]);
+    const app = last('interactive', 'app');
+    assert.deepEqual([app.turns, app.activeMs, app.tokens], [3, 5, 10]);
+    assert.equal(last('headless', 'other').activeMs, 0);
+  });
+
+  it('選択肢は稼働の多い順で、worktree は元のリポジトリにまとめる', () => {
+    assert.deepEqual(projectOptions(analytics.sessions), ['other', 'app']);
+    assert.deepEqual(projectOptions(undefined), []);
+  });
+
+  it('カレンダーのセッションにも同じ条件を当てる', () => {
+    assert.equal(matchesSlice({ cwd: '/w/app' }, { launch: 'interactive', project: 'app' }), true);
+    assert.equal(matchesSlice({ cwd: '/w/app' }, { launch: 'headless', project: '' }), false);
+  });
+
+  it('絞り込み中の稼働とトークンは、ヒートマップではなく内訳の合計を使う', () => {
+    const heatmapDays = [{ date: W, activeMs: 99, tokens: 99, messages: 1 }];
+    const rows = (sliced) =>
+      buildWeekRows({ heatmapDays, weeks: [last('headless')], sliced, now: NOW, count: 2 }).map((r) => r.activeMs);
+    assert.deepEqual(rows(false), [null, 99]);
+    assert.deepEqual(rows(true), [null, 7]);
+  });
+
+  it('長い指示は、すべてでは対話だけ、claude -p ではその分だけ出す', () => {
+    const turns = [
+      { sessionId: 'a', cwd: '/w/app', headless: false, startMs: MONDAY },
+      { sessionId: 'b', cwd: '/w/app', headless: true, startMs: MONDAY },
+    ];
+    const ids = (launch, project = '') => longTurnsOf(turns, MONDAY, { launch, project }).map((t) => t.sessionId);
+    assert.deepEqual([ids('all'), ids('headless'), ids('all', 'other')], [['a'], ['b'], []]);
   });
 });
 
@@ -108,7 +201,7 @@ describe('modelRows / longTurnsOf', () => {
 
   it('その週に始まったものだけ返す', () => {
     const turns = [{ startMs: MONDAY - 1 }, { startMs: MONDAY }, { startMs: MONDAY + 7 * 86400000 }];
-    assert.deepEqual(longTurnsOf(turns, MONDAY), [turns[1]]);
+    assert.deepEqual(longTurnsOf(turns, MONDAY, { launch: 'all', project: '' }), [turns[1]]);
   });
 });
 

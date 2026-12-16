@@ -85,6 +85,16 @@ const SEQUENTIAL_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 const RESEARCH_TOOLS = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']);
 const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 
+// `claude -p` のセッションの行（entrypoint が sdk-cli など）。JSON の中の文字列は \" になるので一致しない
+const HEADLESS_RE = /"entrypoint":"sdk/;
+
+// 最初に entrypoint を持つ行で決める（analytics.js と同じ）。/branch が複製した行は元のセッションのものなので見ない。
+// 先頭が全部複製なら対話とみなす（/branch は対話でしか使えない）
+export function isHeadlessHead(lines) {
+  const line = lines.find((l) => l.includes('"entrypoint":"') && !l.includes('"forkedFrom":{'));
+  return !!line && HEADLESS_RE.test(line);
+}
+
 function slotCellOf(slots, timestamp) {
   const ms = Date.parse(timestamp);
   if (Number.isNaN(ms)) return null;
@@ -948,12 +958,13 @@ function sessionBusyBySlot(group) {
   return busy;
 }
 
-// 日別（ローカル日付）の AI 稼働 ms。枠はその開始時刻の日に入れる（カレンダーの dailyBusyMs と同じ切り方）
-export function dailyActiveMs(dir, files) {
+// セッションごとの日別（ローカル日付）の AI 稼働 ms: [{ sessionId, projectDir, days: { 日付: ms } }]。
+// 枠はその開始時刻の日に入れる（カレンダーの dailyBusyMs と同じ切り方）
+function sessionDailyActiveMs(dir, files) {
   // 枠番号 → 日付。複数のセッションが同じ枠を持つので使い回す（30 分ずれのタイムゾーンもあるので枠単位で引く）
   const dateKeyOfSlot = new Map();
-  const totals = {};
-  for (const group of groupFilesBySession(dir, files).values()) {
+  return [...groupFilesBySession(dir, files).values()].map((group) => {
+    const days = {};
     for (const [index, ms] of sessionBusyBySlot(group)) {
       if (ms <= 0) continue;
       let date = dateKeyOfSlot.get(index);
@@ -961,10 +972,25 @@ export function dailyActiveMs(dir, files) {
         date = localDateKey(new Date(index * SLOT_MS));
         dateKeyOfSlot.set(index, date);
       }
-      totals[date] = (totals[date] || 0) + ms;
+      days[date] = (days[date] || 0) + ms;
     }
+    return { sessionId: group.sessionId, projectDir: group.projectDir, days };
+  });
+}
+
+// 全セッションを合わせた日別の AI 稼働 ms
+export function dailyActiveMs(dir, files) {
+  const totals = {};
+  for (const { days } of sessionDailyActiveMs(dir, files)) {
+    for (const [date, ms] of Object.entries(days)) totals[date] = (totals[date] || 0) + ms;
   }
   return totals;
+}
+
+// Analytics 画面の絞り込み用。ヒートマップと同じ値をセッションごとに分けたもの
+export async function getSessionActiveMs({ dir = CLAUDE_PROJECTS_DIR, cacheFile = CACHE_FILE } = {}) {
+  const { files } = await sharedRefresh({ dir, cacheFile });
+  return sessionDailyActiveMs(dir, files);
 }
 
 // 週間カレンダー用。[fromMs, toMs) に活動があったセッションごとに、10 分枠の集計を返す。
@@ -1042,11 +1068,13 @@ export async function getActivityCalendar({ fromMs, toMs, dir = CLAUDE_PROJECTS_
     [...bySession.values()].map(async (session) => {
       // 本体が消えていてもサブエージェント側の活動は出す（タイトル無し）
       const mainPath = join(dir, session.projectDir, `${session.sessionId}.jsonl`);
-      const head = existsSync(mainPath) ? summarizeHead(await readFirstLines(mainPath, 40)) : { title: '', cwd: '' };
+      const lines = existsSync(mainPath) ? await readFirstLines(mainPath, 40) : [];
+      const head = summarizeHead(lines);
       return {
         sessionId: session.sessionId,
         projectDir: session.projectDir,
         cwd: head.cwd || '',
+        headless: isHeadlessHead(lines),
         title: head.title || '',
         // 縮小・配分で小数になるので ms に丸める（回数の列はもともと整数）
         slots: [...session.slots.entries()]
