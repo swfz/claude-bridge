@@ -1,6 +1,14 @@
 import { createReadStream, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
 import { basename, dirname, join, relative, sep } from 'path';
-import { CLAUDE_PROJECTS_DIR, extractTextContent, injectedSenderOf, parseTaskNotifications } from './jsonl-utils.js';
+import {
+  CLAUDE_PROJECTS_DIR,
+  extractTextContent,
+  injectedSenderOf,
+  parseSlashCommand,
+  parseTaskNotifications,
+  skillNameOf,
+} from './jsonl-utils.js';
+import { approvalKindOf, askKindOf } from './approvals.js';
 import { collectJsonlFiles, getSessionActiveMs, localDateKey } from './activity-heatmap.js';
 import { parseCommitSubjects, turnPrompt } from './session-turns.js';
 import { DATA_DIR } from './storage.js';
@@ -12,7 +20,8 @@ import { DATA_DIR } from './storage.js';
 // （あちらの版を上げると全ファイルの再走査になる。こちらは表示する期間に更新のあったファイルしか読まない）。
 
 // 2: turn_duration の無いターンも end_turn で終わったとみなす
-const CACHE_VERSION = 2;
+// 3: 承認だけの返事とスキルの利用を足す
+const CACHE_VERSION = 3;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 export const ANALYTICS_WEEKS = 12;
 // 「長く任せられた」とみなす連続稼働時間
@@ -34,10 +43,17 @@ export function emptyEntry() {
     offset: 0,
     cwd: null,
     headless: null,
-    // 確定した指示: [開始 ms, 連続稼働 ms, 指示の冒頭（長いものだけ）]
+    // 確定した指示: [開始 ms, 連続稼働 ms, 指示の冒頭（長いものだけ）]。承認だけの返事なら
+    // [種類, 返すまでの ms（Claude が待っていなければ null）] が続く
     turns: [],
     // 進行中の指示: { start, active, last, ended, responded, prompt }
     open: null,
+    // 直前の応答が何の確認を求めていたか（approvals.js）
+    askKind: null,
+    // 打たれたコマンドの名前。直後に SKILL.md が展開されたらスキルとして数える
+    command: null,
+    // スキルの利用: [ms, 名前, 人が打ったなら 1・Claude が呼んだなら 0]
+    skills: [],
     // 結果待ちのツール: id -> { wait, agent, commits }
     tools: {},
     // 日付 -> モデル -> トークン。advisor の分は「<モデル>|advisor」
@@ -57,7 +73,8 @@ function closeTurn(entry) {
 // 応答の無かった指示（/clear など）は数えない。指示の文面は一覧に出す長いものだけ残す
 function toTurn(open) {
   if (!open?.responded) return null;
-  return [open.start, open.active, open.active >= LONG_TURN_MS ? open.prompt : ''];
+  const turn = [open.start, open.active, open.active >= LONG_TURN_MS ? open.prompt : ''];
+  return open.approval ? [...turn, open.approval] : turn;
 }
 
 // ターンが終わった後に Claude を起こしたのがサブエージェントの報告なら、その間も任せた作業は進んでいた。
@@ -148,14 +165,29 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
       // turn_duration が書かれないターンもあるので、応答が言い終えていれば終わったとみなす
       if (record.message?.stop_reason === 'end_turn') entry.open.ended = true;
     }
-    for (const block of content) if (block?.type === 'tool_use' && block.id) rememberTool(entry, block);
+    for (const block of content) {
+      if (block?.type === 'text' && block.text?.trim()) entry.askKind = askKindOf(block.text);
+      if (block?.type !== 'tool_use' || !block.id) continue;
+      rememberTool(entry, block);
+      if (block.name === 'Skill' && block.input?.skill) {
+        entry.skills.push([ms, String(block.input.skill).replace(/^\//, ''), 0]);
+      }
+    }
     countUsage(entry, record, ms);
     return;
   }
   if (record.type !== 'user') return;
 
+  // 組み込みコマンド（/model など）の後には SKILL.md が展開されない
+  if (entry.command && skillNameOf(record)) entry.skills.push([ms, entry.command, 1]);
+  entry.command = null;
+
   const prompt = sub ? '' : turnPrompt(record);
   if (prompt) {
+    const kind = approvalKindOf(prompt, entry.askKind);
+    const waitMs = entry.open?.ended ? Math.max(0, ms - entry.open.last) : null;
+    entry.askKind = null;
+    entry.command = parseSlashCommand(extractTextContent(record.message))?.name.slice(1) || null;
     closeTurn(entry);
     entry.open = {
       start: ms,
@@ -164,6 +196,7 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
       ended: false,
       responded: false,
       prompt: prompt.slice(0, PROMPT_MAX),
+      approval: kind && [kind, waitMs],
     };
     return;
   }
@@ -244,7 +277,7 @@ function buildWeeks(now, count) {
   });
 }
 
-const emptyWeek = () => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {} });
+const emptyWeek = () => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, approvals: [], skills: {} });
 
 // セッション × 週の内訳にする。画面が使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
 // 足し合わせられない中央値などはここでは出さない
@@ -283,10 +316,11 @@ function summarize(dir, files, activeSessions, now, weekCount) {
       session.headless = entry.headless === true;
     }
     const open = toTurn(entry.open);
-    for (const [startMs, activeMs, prompt] of open ? [...entry.turns, open] : entry.turns) {
+    for (const [startMs, activeMs, prompt, approval] of open ? [...entry.turns, open] : entry.turns) {
       const cell = cellOf(session, weekOf(startMs));
       if (!cell) continue;
       cell.stretches.push(activeMs);
+      if (approval) cell.approvals.push(approval);
       if (activeMs < LONG_TURN_MS) continue;
       const { cwd, headless } = session;
       longTurns[headless ? 'headless' : 'interactive'].push({
@@ -298,6 +332,12 @@ function summarize(dir, files, activeSessions, now, weekCount) {
         activeMs,
         prompt,
       });
+    }
+    for (const [ms, name, byHuman] of entry.skills) {
+      const cell = cellOf(session, weekOf(ms));
+      if (!cell) continue;
+      const counts = (cell.skills[name] ||= [0, 0]);
+      counts[byHuman ? 0 : 1] += 1;
     }
     for (const ms of entry.commits) {
       const cell = cellOf(session, weekOf(ms));

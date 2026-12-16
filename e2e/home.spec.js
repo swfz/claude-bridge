@@ -243,6 +243,8 @@ test.describe('ホーム画面', () => {
       prs: 0,
       activeMs,
       models: {},
+      approvals: [['merge', 120_000]],
+      skills: { deliver: [1, 2] },
     });
     const session = (sessionId, project, headless, week) => ({
       sessionId,
@@ -286,6 +288,10 @@ test.describe('ホーム画面', () => {
     await expect(tile('turns')).toHaveText('2');
     await expect(view.locator('.cal-seg')).not.toHaveCount(0, { timeout: 30_000 });
     const before = await positions();
+    const block = (title) =>
+      view.locator('.analytics-block').filter({ has: page.getByRole('heading', { name: title }) });
+    await expect(block('承認だけの返事')).toContainText('指示の 50.0% · 返すまで中央値 2.0分');
+    await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('6');
 
     await launch.getByRole('button', { name: 'claude -p' }).click();
     await expect(tile('turns')).toHaveText('3');
@@ -321,8 +327,8 @@ test.describe('ホーム画面', () => {
     await page.getByRole('button', { name: 'Analytics' }).click();
     const activity = page.locator('.analytics-view');
 
-    // 上段は 4 指標 × 12 週のヒートマップ。マスを押すとその週に切り替わる
-    await expect(activity.locator('.analytics-heat-cell')).toHaveCount(48);
+    // 上段は 5 指標 × 12 週のヒートマップ。マスを押すとその週に切り替わる
+    await expect(activity.locator('.analytics-heat-cell')).toHaveCount(60);
     const longTurns = activity.locator('.analytics-heat-row[data-metric="longTurns"] .analytics-heat-cell');
     await expect(longTurns.last()).toHaveClass(/selected/);
     await longTurns.nth(10).click();

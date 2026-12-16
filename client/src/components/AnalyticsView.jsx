@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TbRefresh } from 'react-icons/tb';
 import {
+  APPROVAL_TITLE,
+  approvalRows,
+  approvalSummary,
+  skillRows,
   STRETCH_LABELS,
   LAUNCHES,
   STRETCH_TITLE,
@@ -9,6 +13,7 @@ import {
   summarizeWeeks,
   weekHeatLevel,
   buildWeekRows,
+  dateKey,
   formatShare,
   formatStartedAt,
   formatStretch,
@@ -59,6 +64,7 @@ const TRENDS = [
   ACTIVE,
   { ...PRS, label: 'PR（件）' },
   TOKENS,
+  { key: 'approvals', label: '承認だけの返事（回）', format: orDash(formatCount), title: APPROVAL_TITLE },
 ];
 
 // 選んだ週の数字。前の週の値を添える
@@ -166,11 +172,29 @@ function SliceBar({ launch, onLaunch, project, onProject, projects }) {
   );
 }
 
-function BarList({ title, hint, items, format, empty }) {
+// 自分で呼んだ分（濃い）と Claude が呼んだ分（薄い）を 1 本の棒に並べる
+function splitBar(human, value) {
+  const at = (human / value) * 100;
+  if (at === 0 || at === 100) return `var(--heat-${at ? 4 : 2})`;
+  return `linear-gradient(90deg, var(--heat-4) calc(${at}% - 1px), transparent 0 calc(${at}% + 1px), var(--heat-2) 0)`;
+}
+
+const SKILL_LEGEND = (
+  <>
+    <span className="analytics-swatch human" />
+    自分で呼んだ
+    <span className="analytics-swatch claude" />
+    Claude が呼んだ
+  </>
+);
+
+// note は見出しの下の 1 行。中身が無いときも高さは確保する
+function BarList({ title, hint, items, format, empty, note }) {
   const max = Math.max(0, ...items.map((item) => item.value));
   return (
     <section className="analytics-block">
       <h3 title={hint}>{title}</h3>
+      {note !== undefined && <div className="analytics-note">{note}</div>}
       {items.length === 0 && <div className="analytics-empty">{empty}</div>}
       {items.map((item) => (
         <div key={item.key} className="analytics-bar-row" title={item.title}>
@@ -181,6 +205,7 @@ function BarList({ title, hint, items, format, empty }) {
               style={{
                 width: `${barRatio(item.value, max) * 100}%`,
                 ...(item.color ? { background: item.color } : {}),
+                ...(item.human === undefined ? {} : { background: splitBar(item.human, item.value) }),
               }}
             />
           </span>
@@ -250,6 +275,15 @@ export default function AnalyticsView({
   const slice = useMemo(() => ({ launch, project }), [launch, project]);
   const sliced = launch !== 'all' || project !== '';
   const weeks = useMemo(() => summarizeWeeks(analytics, slice), [analytics, slice]);
+
+  // スキル名にはプロジェクトの名前が入ることがあるので、共有モードではセンシティブ指定のセッションの分を除く
+  const skills = useMemo(() => {
+    const shown =
+      shareMode && analytics
+        ? summarizeWeeks({ ...analytics, sessions: splitSensitive(analytics.sessions, sensitive).visible }, slice)
+        : weeks;
+    return skillRows(shown.find((week) => week.from === dateKey(weekStartMs))?.skills);
+  }, [analytics, weeks, slice, weekStartMs, shareMode, sensitive]);
 
   const thisWeek = startOfWeek(Date.now());
   const rows = useMemo(
@@ -382,6 +416,22 @@ export default function AnalyticsView({
           empty={rangeEmptyText}
         />
         <BarList title="モデル別のトークン" items={models} format={formatTokens} empty={rangeEmptyText} />
+        <BarList
+          title="承認だけの返事"
+          hint={APPROVAL_TITLE}
+          note={approvalSummary(current.approvalList, current.turns)}
+          items={approvalRows(current.approvalList)}
+          format={formatCount}
+          empty={beforeRange || !analytics ? rangeEmptyText : 'この週に承認だけの返事はありません'}
+        />
+        <BarList
+          title="スキルの利用"
+          hint="スキルごとの呼び出し回数。サブエージェントと claude -p の分も含み、/model などの組み込みコマンドは含まない"
+          note={skills.length > 0 ? SKILL_LEGEND : ''}
+          items={skills}
+          format={formatCount}
+          empty={beforeRange || !analytics ? rangeEmptyText : 'この週に使ったスキルはありません'}
+        />
       </div>
 
       <section className="analytics-block">

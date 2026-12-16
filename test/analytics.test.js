@@ -11,7 +11,7 @@ const BASE = new Date(2026, 10, 18, 12, 0, 0).getTime();
 const at = (min) => new Date(BASE + min * MIN).toISOString();
 const jsonl = (records) => records.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
-const prompt = (min, text = 'やって') => ({
+const prompt = (min, text = '直して') => ({
   type: 'user',
   timestamp: at(min),
   message: { role: 'user', content: text },
@@ -123,6 +123,57 @@ describe('accumulateRecord: トークンとコミット', () => {
     const commit = { command: 'git commit -m "feat: a"' };
     assert.equal(run([call(0, 'c', 'Bash', commit), result(1, 'c')]).commits.length, 1);
     assert.equal(run([call(0, 'c', 'Bash', commit), result(1, 'c', {}, { is_error: true })]).commits.length, 0);
+  });
+});
+
+describe('accumulateRecord: 承認だけの返事とスキル', () => {
+  const said = (min, text) => reply(min, { content: [{ type: 'text', text }], stop_reason: 'end_turn' });
+
+  it('何の承認かと、返すまでの時間を残す', () => {
+    const entry = run([
+      prompt(0, '直して'),
+      said(1, '直しました。PR を作ってよいですか？'),
+      prompt(6, 'おｋ'),
+      said(7, 'PR を作りました。マージ待ちです。'),
+      prompt(10, 'ok'),
+      said(11, '終わりました'),
+      prompt(12, '次はこれ'),
+    ]);
+    assert.deepEqual(
+      entry.turns.map((turn) => turn[3]),
+      [undefined, ['deliver', 5 * MIN], ['merge', 3 * MIN]],
+    );
+  });
+
+  it('Claude の作業中に送った承認は、返すまでの時間を持たない', () => {
+    assert.deepEqual(run([prompt(0), call(1, 'b', 'Bash'), prompt(2, 'ok'), reply(3)]).open.approval, [
+      'proceed',
+      null,
+    ]);
+  });
+
+  it('自分で打ったスキルと Claude が呼んだスキルを分け、組み込みコマンドは数えない', () => {
+    const command = (min, name) =>
+      prompt(min, `<command-message>x</command-message>\n<command-name>/${name}</command-name>`);
+    const expanded = (min) => ({ ...prompt(min, 'Base directory for this skill: /s/deliver\n\n手順'), isMeta: true });
+    const entry = run([
+      command(0, 'deliver'),
+      expanded(0),
+      call(1, 's', 'Skill', { skill: 'commit' }),
+      result(1, 's'),
+      expanded(1),
+      reply(2),
+      command(3, 'model'),
+      prompt(3, '<local-command-stdout>Set model</local-command-stdout>'),
+      expanded(4),
+    ]);
+    assert.deepEqual(
+      entry.skills.map(([, name, byHuman]) => [name, byHuman]),
+      [
+        ['deliver', 1],
+        ['commit', 0],
+      ],
+    );
   });
 });
 
