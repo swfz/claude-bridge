@@ -17,19 +17,18 @@ import { DATA_DIR } from './storage.js';
 // 週ごとの成果（PR・コミット）とモデル別のトークンを JSONL から出す。
 //
 // activity-heatmap.js と同じくファイル単位でキャッシュして追記分だけ読み足すが、キャッシュは分ける
-// （あちらの版を上げると全ファイルの再走査になる。こちらは表示する期間に更新のあったファイルしか読まない）。
+// （あちらの版を上げると、ホームの集計まで全ファイルの再走査になる）。
 
 // 2: turn_duration の無いターンも end_turn で終わったとみなす
 // 3: 承認だけの返事とスキルの利用を足す
 const CACHE_VERSION = 3;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
-export const ANALYTICS_WEEKS = 12;
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
 // レコードの間隔を稼働とみなす上限。Bash の上限（10 分）に合わせる。PC のスリープや、判定の記録の無い
 // 古いログの許可待ちで膨らむのを防ぐ。前景のサブエージェントを待っている間は長くて当然なので上限をかけない
 export const MAX_GAP_MS = 10 * 60 * 1000;
-const LONG_TURNS_MAX = 300;
+const LONG_TURNS_MAX = 1000;
 const PROMPT_MAX = 120;
 const MAX_PENDING_TOOLS = 200;
 // 人の回答を待つツール。待ち時間は稼働に数えない
@@ -268,27 +267,25 @@ function weekStart(ms) {
   return date;
 }
 
-// 今週を末尾にした週（月曜始まり）の並び
-function buildWeeks(now, count) {
-  return Array.from({ length: count }, (_, i) => {
-    const date = weekStart(now);
-    date.setDate(date.getDate() - (count - 1 - i) * 7);
-    return { from: localDateKey(date), fromMs: date.getTime() };
-  });
+const weekKeyOf = (ms) => localDateKey(weekStart(ms));
+
+// 一番古い記録の週から今週までの月曜の並び
+function weeksBetween(first, now) {
+  const weeks = [];
+  const date = weekStart(now);
+  do {
+    weeks.unshift(localDateKey(date));
+    date.setDate(date.getDate() - 7);
+  } while (first && localDateKey(date) >= first);
+  return weeks;
 }
 
 const emptyWeek = () => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, approvals: [], skills: {} });
 
 // セッション × 週の内訳にする。画面が使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
 // 足し合わせられない中央値などはここでは出さない
-function summarize(dir, files, activeSessions, now, weekCount) {
-  const weeks = buildWeeks(now, weekCount);
-  const weekOf = (ms) => weeks.findLast((week) => ms >= week.fromMs)?.from;
-  const known = new Set(weeks.map((week) => week.from));
-  const weekOfDate = (date) => {
-    const key = localDateKey(weekStart(new Date(`${date}T00:00:00`)));
-    return known.has(key) ? key : undefined;
-  };
+function summarize(dir, files, activeSessions, now) {
+  const weekOfDate = (date) => weekKeyOf(new Date(`${date}T00:00:00`));
   const sessions = new Map();
   const sessionOf = (sessionId, projectDir) => {
     let session = sessions.get(sessionId);
@@ -298,7 +295,7 @@ function summarize(dir, files, activeSessions, now, weekCount) {
     }
     return session;
   };
-  const cellOf = (session, week) => (week ? (session.weeks[week] ||= emptyWeek()) : null);
+  const cellOf = (session, week) => (session.weeks[week] ||= emptyWeek());
   const longTurns = { interactive: [], headless: [] };
   const prs = new Map();
 
@@ -317,8 +314,7 @@ function summarize(dir, files, activeSessions, now, weekCount) {
     }
     const open = toTurn(entry.open);
     for (const [startMs, activeMs, prompt, approval] of open ? [...entry.turns, open] : entry.turns) {
-      const cell = cellOf(session, weekOf(startMs));
-      if (!cell) continue;
+      const cell = cellOf(session, weekKeyOf(startMs));
       cell.stretches.push(activeMs);
       if (approval) cell.approvals.push(approval);
       if (activeMs < LONG_TURN_MS) continue;
@@ -336,50 +332,46 @@ function summarize(dir, files, activeSessions, now, weekCount) {
     for (const [ms, name, byHuman] of entry.skills) {
       // __proto__ や constructor という名前だと、下の ||= が全オブジェクト共通の prototype を書き換える
       if (name in Object.prototype) continue;
-      const cell = cellOf(session, weekOf(ms));
-      if (!cell) continue;
+      const cell = cellOf(session, weekKeyOf(ms));
       const counts = (cell.skills[name] ||= [0, 0]);
       counts[byHuman ? 0 : 1] += 1;
     }
     for (const ms of entry.commits) {
-      const cell = cellOf(session, weekOf(ms));
-      if (cell) cell.commits += 1;
+      const cell = cellOf(session, weekKeyOf(ms));
+      cell.commits += 1;
     }
     for (const [url, ms] of Object.entries(entry.prs)) {
       if (!(prs.get(url)?.ms <= ms)) prs.set(url, { ms, session });
     }
     for (const [date, models] of Object.entries(entry.tokens)) {
       const cell = cellOf(session, weekOfDate(date));
-      if (!cell) continue;
       for (const [model, tokens] of Object.entries(models)) cell.models[model] = (cell.models[model] || 0) + tokens;
     }
   }
   // 同じ PR は複数のセッションに出るので、最初に出たセッション・週で 1 回だけ数える
   for (const { ms, session } of prs.values()) {
-    const cell = cellOf(session, weekOf(ms));
-    if (cell) cell.prs += 1;
+    const cell = cellOf(session, weekKeyOf(ms));
+    cell.prs += 1;
   }
   for (const { sessionId, projectDir, days } of activeSessions) {
     for (const [date, ms] of Object.entries(days)) {
-      const week = weekOfDate(date);
-      if (week) cellOf(sessionOf(sessionId, projectDir), week).activeMs += ms;
+      cellOf(sessionOf(sessionId, projectDir), weekOfDate(date)).activeMs += ms;
     }
   }
+  const shown = [...sessions.values()].filter((session) => Object.keys(session.weeks).length > 0);
   return {
-    weeks: weeks.map((week) => week.from),
-    sessions: [...sessions.values()].filter((session) => Object.keys(session.weeks).length > 0),
+    weeks: weeksBetween(shown.flatMap((session) => Object.keys(session.weeks)).sort()[0], now),
+    sessions: shown,
     longTurns: Object.values(longTurns).flatMap((turns) =>
       turns.sort((a, b) => b.startMs - a.startMs).slice(0, LONG_TURNS_MAX),
     ),
   };
 }
 
-async function refresh({ dir, cacheFile, now, weeks }) {
+async function refresh({ dir, cacheFile }) {
   const cached = loadCache(cacheFile);
   const files = {};
-  const sinceMs = buildWeeks(now, weeks)[0].fromMs;
   for (const file of collectJsonlFiles(dir)) {
-    if (file.mtimeMs < sinceMs) continue;
     let entry = cached[file.path];
     // 縮んでいたら別物なので先頭から読み直す
     if (!entry || entry.offset > file.size) entry = emptyEntry();
@@ -404,15 +396,14 @@ export async function getAnalytics({
   cacheFile = CACHE_FILE,
   activityCacheFile,
   now = Date.now(),
-  weeks = ANALYTICS_WEEKS,
 } = {}) {
   // 同時に来た要求は 1 回の走査を共有する
-  inflight ||= refresh({ dir, cacheFile, now, weeks }).finally(() => {
+  inflight ||= refresh({ dir, cacheFile }).finally(() => {
     inflight = null;
   });
   const [files, activeSessions] = await Promise.all([
     inflight,
     getSessionActiveMs({ dir, cacheFile: activityCacheFile }),
   ]);
-  return { ...summarize(dir, files, activeSessions, now, weeks), generatedAt: new Date(now).toISOString() };
+  return { ...summarize(dir, files, activeSessions, now), generatedAt: new Date(now).toISOString() };
 }

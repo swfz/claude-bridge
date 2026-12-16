@@ -6,6 +6,7 @@ import {
   formatShare,
   formatStretch,
   longTurnsOf,
+  mergeWeeks,
   modelRows,
   matchesSlice,
   approvalRows,
@@ -20,7 +21,6 @@ import { openSessionTarget } from '../client/src/utils/openSession.js';
 
 const NOW = new Date(2026, 10, 18, 12).getTime();
 const MONDAY = new Date(2026, 10, 16).getTime();
-const SLOT = 600000;
 
 describe('buildWeekRows', () => {
   it('未取得でも 12 週分の枠を返し、値は null にする', () => {
@@ -184,14 +184,15 @@ describe('承認だけの返事とスキル', () => {
     assert.deepEqual([approvalRows([]), approvalSummary(null, 0)], [[], '']);
   });
 
-  it('スキルは多い順で、溢れた分をまとめる', () => {
-    const rows = skillRows({ a: [1, 0], b: [2, 3], c: [0, 2], d: [1, 1] }, 3);
+  it('スキルは多い順で全件を返す', () => {
+    const rows = skillRows({ a: [1, 0], b: [2, 3], c: [0, 2], d: [1, 1] });
     assert.deepEqual(
       rows.map((r) => [r.label, r.human, r.value]),
       [
         ['b', 2, 5],
         ['c', 0, 2],
-        ['その他 2 件', 2, 3],
+        ['d', 1, 2],
+        ['a', 1, 1],
       ],
     );
     assert.match(rows[0].title, /自分で呼んだ 2 回・Claude が呼んだ 3 回/);
@@ -212,40 +213,55 @@ describe('整形', () => {
   });
 });
 
-describe('projectBusy', () => {
-  const session = (name, ms, at = MONDAY) => ({
-    sessionId: name,
+describe('projectBusy / mergeWeeks', () => {
+  const slice = { launch: 'all', project: '' };
+  const session = (name, weeks, headless = false) => ({
     cwd: `/home/me/${name}`,
-    slots: [[at / SLOT, 1, 1, 0, 0, ms]],
+    headless,
+    weeks: Object.fromEntries(Object.entries(weeks).map(([week, activeMs]) => [week, { activeMs }])),
+  });
+  const sessions = [
+    session('a', { '2026-11-16': 1, '2026-11-09': 10 }),
+    session('b', { '2026-11-16': 3 }),
+    session('a', { '2026-11-16': 4 }, true),
+    session('z', { '2026-11-16': 0 }),
+    session('old', { '2026-01-05': 9 }),
+  ];
+  const rows = (options) =>
+    projectBusy(sessions, { slice, colorOf: (cwd) => (cwd.endsWith('b') ? 'red' : null), ...options }).map((i) => [
+      i.label,
+      i.value,
+      i.color,
+    ]);
+
+  it('週を渡すとその週だけ、省くと全期間をプロジェクトごとに足す', () => {
+    assert.deepEqual(rows({ week: '2026-11-16' }), [
+      ['a', 5, null],
+      ['b', 3, 'red'],
+    ]);
+    assert.deepEqual(rows({}), [
+      ['a', 15, null],
+      ['old', 9, null],
+      ['b', 3, 'red'],
+    ]);
+    assert.deepEqual(rows({ slice: { launch: 'headless', project: '' } }), [['a', 4, null]]);
+    assert.deepEqual(projectBusy(undefined, { slice }), []);
   });
 
-  it('週の外と 0 を除いて多い順に並べ、溢れた分をまとめる', () => {
-    const sessions = [
-      session('a', 1),
-      session('b', 3),
-      session('a', 4),
-      session('c', 2),
-      session('z', 0),
-      session('old', 9, MONDAY - SLOT),
-    ];
-    const options = { weekStartMs: MONDAY, slotMs: SLOT, colorOf: (cwd) => (cwd.endsWith('b') ? 'red' : null) };
-    const all = projectBusy(sessions, options);
-    assert.deepEqual(
-      all.map((i) => [i.label, i.value, i.color]),
-      [
-        ['a', 5, null],
-        ['b', 3, 'red'],
-        ['c', 2, null],
-      ],
-    );
-    const folded = projectBusy(sessions, { ...options, limit: 2 });
-    assert.deepEqual(
-      folded.map((i) => [i.label, i.value]),
-      [
-        ['a', 5],
-        ['その他 2 件', 5],
-      ],
-    );
+  it('週ごとの集計を 1 つに足し、元の週は変えない', () => {
+    const week = (turns, skills, models) => ({
+      turns,
+      buckets: [turns, 0, 0, 0, 0],
+      models,
+      approvalList: [['merge', null]],
+      skills,
+    });
+    const weeks = [week(1, { x: [1, 0] }, { m: 1 }), week(2, { x: [0, 2], y: [1, 1] }, { m: 2 })];
+    const total = mergeWeeks(weeks);
+    assert.deepEqual([total.turns, total.buckets[0], total.approvalList.length], [3, 3, 2]);
+    assert.deepEqual([total.models, total.skills], [{ m: 3 }, { x: [1, 2], y: [1, 1] }]);
+    assert.deepEqual(weeks[0].skills, { x: [1, 0] });
+    assert.equal(mergeWeeks([]).turns, 0);
   });
 });
 
@@ -262,6 +278,17 @@ describe('modelRows / longTurnsOf', () => {
   it('その週に始まったものだけ返す', () => {
     const turns = [{ startMs: MONDAY - 1 }, { startMs: MONDAY }, { startMs: MONDAY + 7 * 86400000 }];
     assert.deepEqual(longTurnsOf(turns, MONDAY, { launch: 'all', project: '' }), [turns[1]]);
+  });
+
+  it('全期間は長い順で、元の配列を並べ替えない', () => {
+    const turns = [
+      { startMs: 3, activeMs: 1 },
+      { startMs: 2, activeMs: 9 },
+      { startMs: 1, activeMs: 99, headless: true },
+    ];
+    const sorted = longTurnsOf(turns, null, { launch: 'all', project: '' });
+    assert.deepEqual(sorted, [turns[1], turns[0]]);
+    assert.equal(turns[0].startMs, 3);
   });
 });
 

@@ -54,9 +54,39 @@ body.light-mode .analytics-view {
   margin-left: auto;
 }
 
-/* 届く前後・週の切り替えで下の一覧を動かさないよう、内訳はプロジェクト別の上限（8 行）の高さを確保する */
-.analytics-blocks .analytics-block {
-  min-height: 202px;
+.analytics-period {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 28px;
+  margin-top: 24px;
+}
+
+.analytics-stack {
+  min-width: 0;
+}
+
+/* 項目の多い 2 つは、3 つ重ねた列（.analytics-stack）と同じ高さにして中をスクロールさせる */
+.analytics-blocks .analytics-block.tall {
+  display: flex;
+  flex-direction: column;
+  height: 474px;
+}
+
+.analytics-bars {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.analytics-block.tall .analytics-bars {
+  flex: 1;
+  min-height: 0;
+}
+
+.analytics-count {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 
 .analytics-slice {
