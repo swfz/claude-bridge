@@ -115,6 +115,19 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* 開く元になった指示。左右の余白まで塗り、行の位置と大きさは変えない。
+   今の操作対象ではないのでピンクにせず、プレビューの .line-initial と同じ色にする */
+.session-turn.target {
+  margin: 0 -16px;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.session-turn.target .session-turn-prompt {
+  font-weight: 600;
+}
+
 /* 1 行目: 番号・時刻・指示・数値。指示だけが伸び縮みする */
 .session-turn-head {
   display: flex;
