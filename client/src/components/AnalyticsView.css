@@ -1,14 +1,17 @@
 /* Analytics 画面。区切りは余白と罫線だけで、色は量（--heat-*）とディレクトリの識別にだけ使う */
-/* この画面の量の色は、デザインシステム shell の決まり（量は 1 色の濃淡、色は series-1 のピンク、
-   ピンクの地の文字は seg-fg の太字）に合わせる。ホームの草（緑）とは別に持つ */
+/* この画面の量の色は、デザインシステム shell の系列色（series-1〜5）に合わせる。ホームの草（緑）とは別に持つ。
+   内訳の棒は series-1 のピンク（--heat-4 / --heat-2）、ヒートマップは指標ごとに 1 色の濃淡にする */
 .analytics-view {
   --heat-0: #232d3a;
-  --heat-1: #55233f;
   --heat-2: #8a2f5a;
-  --heat-3: #bd3a70;
   --heat-4: #f0508a;
   --heat-ink-3: #ffffff;
-  --heat-ink-4: #17202a;
+  --heat-ink-4: #0d1116;
+  --series-1: #f0508a;
+  --series-2: #4f8fdc;
+  --series-3: #c98a3a;
+  --series-4: #2fa8b3;
+  --series-5: #9478e6;
   height: 100%;
   overflow-y: auto;
   padding: 20px 24px 40px;
@@ -16,12 +19,15 @@
 
 body.light-mode .analytics-view {
   --heat-0: #ebedf0;
-  --heat-1: #fbd9e4;
   --heat-2: #f5aec6;
-  --heat-3: #ec7aa1;
   --heat-4: #e23f7a;
   --heat-ink-3: var(--text-primary);
   --heat-ink-4: #0d1116;
+  --series-1: #e23f7a;
+  --series-2: #4a82cb;
+  --series-3: #b8781a;
+  --series-4: #0e9aa7;
+  --series-5: #7c5cc4;
 }
 
 .analytics-header {
@@ -128,6 +134,40 @@ body.light-mode .analytics-view {
   display: grid;
   grid-template-columns: 128px repeat(12, minmax(0, 1fr));
   column-gap: 3px;
+}
+
+/* 指標ごとの色。並び順（隣り合う色）は色覚の検証を通したものなので入れ替えない。
+   濃淡は下地（--heat-0）に混ぜる割合で作る */
+.analytics-heat-row[data-metric] {
+  --heat-1: color-mix(in oklab, var(--series) 22%, var(--heat-0));
+  --heat-2: color-mix(in oklab, var(--series) 45%, var(--heat-0));
+  --heat-3: color-mix(in oklab, var(--series) 70%, var(--heat-0));
+  --heat-4: var(--series);
+}
+
+.analytics-heat-row[data-metric='longTurns'] {
+  --series: var(--series-1);
+}
+
+.analytics-heat-row[data-metric='activeMs'] {
+  --series: var(--series-2);
+}
+
+.analytics-heat-row[data-metric='prs'] {
+  --series: var(--series-3);
+}
+
+.analytics-heat-row[data-metric='tokens'] {
+  --series: var(--series-4);
+}
+
+.analytics-heat-row[data-metric='approvals'] {
+  --series: var(--series-5);
+}
+
+/* ライトの紫は暗いので、一番濃い段だけ白文字にする */
+body.light-mode .analytics-heat-row[data-metric='approvals'] {
+  --heat-ink-4: #ffffff;
 }
 
 .analytics-heat-label {
