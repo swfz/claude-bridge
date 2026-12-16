@@ -1,12 +1,20 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { contextColorFor, contextPercent, formatTokens } from '../utils/contextUsage.js';
-import { formatDuration, formatTurnTime, mainRepository, prLabel, relativeToCwd } from '../utils/sessionTurns.js';
+import {
+  formatDuration,
+  formatTurnTime,
+  mainRepository,
+  prLabel,
+  relativeToCwd,
+  targetTurnIndexes,
+} from '../utils/sessionTurns.js';
 import './SessionDetailDrawer.css';
 import SessionIdCopy from './SessionIdCopy.jsx';
 
 // ホームの「セッション詳細」。ユーザーの指示 1 件を 1 ターンとして、時刻・トークン・
 // 所要時間・コンテキスト量と、そのターンで作ったコミット・PR・編集したファイルを並べる。
 // 「この時間に何をしていたか」を開かずに振り返るためのもので、データはパネルを開いたときに取る。
+// target に startMs（と endMs）があれば、その時刻の指示に色を付けて見える位置までスクロールする。
 export default function SessionDetailDrawer({ target, data, onRequest, onOpen, onClose }) {
   const sessionId = target?.sessionId;
   const projectDir = target?.projectDir;
@@ -27,6 +35,17 @@ export default function SessionDetailDrawer({ target, data, onRequest, onOpen, o
   const turns = useMemo(() => current?.turns || [], [current]);
   const repository = useMemo(() => mainRepository(turns), [turns]);
   const totals = current?.totals;
+
+  const { startMs, endMs } = target;
+  const targets = useMemo(() => targetTurnIndexes(turns, { startMs, endMs }), [turns, startMs, endMs]);
+  const bodyRef = useRef(null);
+  useEffect(() => {
+    const body = bodyRef.current;
+    const first = body?.querySelector('.session-turn.target');
+    if (!first) return;
+    // 前の指示も少し見えるよう、上から 1/4 の位置に置く
+    body.scrollTop += first.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 4;
+  }, [targets]);
 
   return (
     <div className="session-detail-overlay" onClick={onClose}>
@@ -60,7 +79,7 @@ export default function SessionDetailDrawer({ target, data, onRequest, onOpen, o
           </div>
         )}
 
-        <div className="session-detail-body">
+        <div className="session-detail-body" ref={bodyRef}>
           {current?.error ? (
             <p className="session-detail-empty">{current.error}</p>
           ) : !current ? (
@@ -72,7 +91,11 @@ export default function SessionDetailDrawer({ target, data, onRequest, onOpen, o
               {turns.map((turn, i) => {
                 const pct = turn.contextUsage ? contextPercent(turn.contextUsage) : null;
                 return (
-                  <li key={`${turn.startedAt}-${i}`} className="session-turn">
+                  <li
+                    key={`${turn.startedAt}-${i}`}
+                    className={`session-turn${targets.includes(i) ? ' target' : ''}`}
+                    aria-current={targets.includes(i) || undefined}
+                  >
                     <div className="session-turn-head">
                       <span className="session-turn-index">{i + 1}.</span>
                       <span className="session-turn-time">

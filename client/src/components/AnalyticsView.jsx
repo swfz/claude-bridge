@@ -18,6 +18,7 @@ import {
   formatStartedAt,
   formatStretch,
   longTurnsOf,
+  mergeWeeks,
   modelRows,
   projectBusy,
   projectLabel,
@@ -189,29 +190,35 @@ const SKILL_LEGEND = (
 );
 
 // note は見出しの下の 1 行。中身が無いときも高さは確保する
-function BarList({ title, hint, items, format, empty, note }) {
+// 全件を並べ、溢れた分は枠の中でスクロールする（件数で下の要素を動かさない）。tall は項目の多いもの用で、件数も出す
+function BarList({ title, hint, items, format, empty, note, rows, tall = false }) {
   const max = Math.max(0, ...items.map((item) => item.value));
   return (
-    <section className="analytics-block">
-      <h3 title={hint}>{title}</h3>
+    <section className={`analytics-block${tall ? ' tall' : ''}`}>
+      <h3 title={hint}>
+        {title}
+        {tall && items.length > 0 && <span className="analytics-count"> {items.length} 件</span>}
+      </h3>
       {note !== undefined && <div className="analytics-note">{note}</div>}
-      {items.length === 0 && <div className="analytics-empty">{empty}</div>}
-      {items.map((item) => (
-        <div key={item.key} className="analytics-bar-row" title={item.title}>
-          <span className="analytics-bar-label">{item.label}</span>
-          <span className="analytics-bar-track">
-            <span
-              className="analytics-bar-fill"
-              style={{
-                width: `${barRatio(item.value, max) * 100}%`,
-                ...(item.color ? { background: item.color } : {}),
-                ...(item.human === undefined ? {} : { background: splitBar(item.human, item.value) }),
-              }}
-            />
-          </span>
-          <span className="analytics-bar-value">{format(item.value)}</span>
-        </div>
-      ))}
+      <div className="analytics-bars" style={rows ? { height: rows * 22 } : undefined}>
+        {items.length === 0 && <div className="analytics-empty">{empty}</div>}
+        {items.map((item) => (
+          <div key={item.key} className="analytics-bar-row" title={item.title}>
+            <span className="analytics-bar-label">{item.label}</span>
+            <span className="analytics-bar-track">
+              <span
+                className="analytics-bar-fill"
+                style={{
+                  width: `${barRatio(item.value, max) * 100}%`,
+                  ...(item.color ? { background: item.color } : {}),
+                  ...(item.human === undefined ? {} : { background: splitBar(item.human, item.value) }),
+                }}
+              />
+            </span>
+            <span className="analytics-bar-value">{format(item.value)}</span>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }
@@ -245,6 +252,8 @@ export default function AnalyticsView({
   const [weekStartMs, setWeekStartMs] = useState(() => startOfWeek(Date.now()));
   const [launch, setLaunch] = useState('all');
   const [selectedProject, setSelectedProject] = useState('');
+  // 下の内訳だけ、選んだ週の代わりに残っているログ全部で集計する
+  const [allTime, setAllTime] = useState(false);
   const [detailTarget, setDetailTarget] = useState(null);
   const closeDetail = useCallback(() => setDetailTarget(null), []);
 
@@ -266,24 +275,16 @@ export default function AnalyticsView({
     requestWeek();
   };
 
-  // 共有モードでは、センシティブ指定のセッションしか無いプロジェクトの名前を選択肢に出さない
-  const projectNames = useMemo(() => {
-    const all = analytics?.sessions;
-    return projectOptions(shareMode ? splitSensitive(all, sensitive).visible : all);
-  }, [analytics, shareMode, sensitive]);
+  // 共有モードではセンシティブ指定のセッションを出さない（タイトル・指示・パス・プロジェクト名が見えるため）
+  const visibleSessions = useMemo(
+    () => (shareMode ? splitSensitive(analytics?.sessions, sensitive).visible : analytics?.sessions),
+    [analytics, shareMode, sensitive],
+  );
+  const projectNames = useMemo(() => projectOptions(visibleSessions), [visibleSessions]);
   const project = projectNames.includes(selectedProject) ? selectedProject : '';
   const slice = useMemo(() => ({ launch, project }), [launch, project]);
   const sliced = launch !== 'all' || project !== '';
   const weeks = useMemo(() => summarizeWeeks(analytics, slice), [analytics, slice]);
-
-  // スキル名にはプロジェクトの名前が入ることがあるので、共有モードではセンシティブ指定のセッションの分を除く
-  const skills = useMemo(() => {
-    const shown =
-      shareMode && analytics
-        ? summarizeWeeks({ ...analytics, sessions: splitSensitive(analytics.sessions, sensitive).visible }, slice)
-        : weeks;
-    return skillRows(shown.find((week) => week.from === dateKey(weekStartMs))?.skills);
-  }, [analytics, weeks, slice, weekStartMs, shareMode, sensitive]);
 
   const thisWeek = startOfWeek(Date.now());
   const rows = useMemo(
@@ -291,39 +292,42 @@ export default function AnalyticsView({
     () => buildWeekRows({ heatmapDays: heatmap?.days, weeks, sliced, now: thisWeek }),
     [heatmap, weeks, sliced, thisWeek],
   );
-  // 選んだ週と前の週。推移の範囲（12 週）より前の週でも、ヒートマップにある値（稼働・トークン）は出す
+  // 選んだ週と前の週。ヒートマップに並ぶ 12 週より前の週も選べる
   const [previous, current] = useMemo(
     () => buildWeekRows({ heatmapDays: heatmap?.days, weeks, sliced, now: weekStartMs, count: 2 }),
     [heatmap, weeks, sliced, weekStartMs],
   );
-  const beforeRange = weekStartMs < rows[0].startMs;
 
-  // 共有モードではセンシティブ指定のセッションを出さない（タイトル・指示・パスが見えるため）
   const visibleCalendar = useMemo(() => {
     if (!calendar) return calendar;
     const shown = shareMode ? splitSensitive(calendar.sessions, sensitive).visible : calendar.sessions;
     return { ...calendar, sessions: shown.filter((session) => matchesSlice(session, slice)) };
   }, [calendar, shareMode, sensitive, slice]);
-  const longTurns = useMemo(() => {
-    const turns = longTurnsOf(analytics?.longTurns, weekStartMs, slice);
-    return shareMode ? splitSensitive(turns, sensitive).visible : turns;
-  }, [analytics, weekStartMs, shareMode, sensitive, slice]);
 
-  const weekCalendar = visibleCalendar?.fromMs === weekStartMs ? visibleCalendar : null;
+  // 下の内訳。期間は選んだ週か全期間
+  const weekKey = dateKey(weekStartMs);
+  const longTurns = useMemo(() => {
+    const turns = longTurnsOf(analytics?.longTurns, allTime ? null : weekStartMs, slice);
+    return shareMode ? splitSensitive(turns, sensitive).visible : turns;
+  }, [analytics, allTime, weekStartMs, shareMode, sensitive, slice]);
   const projects = useMemo(
-    () =>
-      projectBusy(weekCalendar?.sessions, { weekStartMs, slotMs: weekCalendar?.slotMs || 600000, colorOf: dirColorOf }),
-    [weekCalendar, weekStartMs, dirColorOf],
+    () => projectBusy(visibleSessions, { week: allTime ? null : weekKey, slice, colorOf: dirColorOf }),
+    [visibleSessions, allTime, weekKey, slice, dirColorOf],
   );
-  const stretches = (current.buckets || []).map((value, i) => ({
-    key: STRETCH_LABELS[i],
-    label: STRETCH_LABELS[i],
-    value,
-  }));
-  const models = modelRows(current.models);
+  const inPeriod = useMemo(
+    () => (list) => mergeWeeks(allTime ? list : list.filter((week) => week.from === weekKey)),
+    [allTime, weekKey],
+  );
+  const period = useMemo(() => inPeriod(weeks), [inPeriod, weeks]);
+  // スキル名にはプロジェクトの名前が入ることがあるので、共有モードではセンシティブ指定のセッションの分を除く
+  const skills = useMemo(() => {
+    const shown = shareMode && analytics ? summarizeWeeks({ ...analytics, sessions: visibleSessions }, slice) : weeks;
+    return skillRows(inPeriod(shown).skills);
+  }, [analytics, visibleSessions, weeks, slice, shareMode, inPeriod]);
+  const stretches = period.buckets.map((value, i) => ({ key: STRETCH_LABELS[i], label: STRETCH_LABELS[i], value }));
+  const models = modelRows(period.models);
   const busy = analyticsLoading || heatmapLoading || calendarLoading;
-  const emptyText = (loaded) => (loaded ? 'この週の記録はありません' : '集計中…');
-  const rangeEmptyText = beforeRange ? `直近 ${rows.length} 週より前は集計していません` : emptyText(analytics);
+  const emptyText = (what) => (analytics ? `${allTime ? '' : 'この週に'}${what}はありません` : '集計中…');
 
   return (
     <div className="analytics-view">
@@ -400,47 +404,65 @@ export default function AnalyticsView({
         dirColorOf={dirColorOf}
       />
 
+      <div className="analytics-period">
+        <div className="activity-segmented" role="group" aria-label="内訳の期間">
+          {[false, true].map((all) => (
+            <button
+              key={String(all)}
+              type="button"
+              className={`activity-segment${allTime === all ? ' active' : ''}`}
+              aria-pressed={allTime === all}
+              title={all ? '残っているログ全部で集計する' : '選んだ週だけで集計する'}
+              onClick={() => setAllTime(all)}
+            >
+              {all ? '全期間' : 'この週'}
+            </button>
+          ))}
+        </div>
+        <span className="analytics-count">
+          {allTime ? analytics && `${analytics.weeks[0].replaceAll('-', '/')} の週から` : formatWeekRange(weekStartMs)}
+        </span>
+      </div>
+
       <div className="analytics-blocks">
         <BarList
+          tall
           title="プロジェクト別の AI 稼働"
           hint={ACTIVE_TIME_TITLE}
           items={projects}
           format={formatDuration}
-          empty={emptyText(weekCalendar)}
+          empty={emptyText('記録')}
         />
         <BarList
-          title="1 指示の連続稼働"
-          hint={STRETCH_TITLE}
-          items={stretches}
-          format={formatCount}
-          empty={rangeEmptyText}
-        />
-        <BarList title="モデル別のトークン" items={models} format={formatTokens} empty={rangeEmptyText} />
-        <BarList
-          title="承認だけの返事"
-          hint={APPROVAL_TITLE}
-          note={approvalSummary(current.approvalList, current.turns)}
-          items={approvalRows(current.approvalList)}
-          format={formatCount}
-          empty={beforeRange || !analytics ? rangeEmptyText : 'この週に承認だけの返事はありません'}
-        />
-        <BarList
+          tall
           title="スキルの利用"
           hint="スキルごとの呼び出し回数。サブエージェントと claude -p の分も含み、/model などの組み込みコマンドは含まない"
           note={skills.length > 0 ? SKILL_LEGEND : ''}
           items={skills}
           format={formatCount}
-          empty={beforeRange || !analytics ? rangeEmptyText : 'この週に使ったスキルはありません'}
+          empty={emptyText('使ったスキル')}
         />
+        <div className="analytics-stack">
+          <BarList rows={5} title="1 指示の連続稼働" hint={STRETCH_TITLE} items={stretches} format={formatCount} />
+          <BarList rows={6} title="モデル別のトークン" items={models} format={formatTokens} empty={emptyText('記録')} />
+          <BarList
+            rows={3}
+            title="承認だけの返事"
+            hint={APPROVAL_TITLE}
+            note={approvalSummary(period.approvalList, period.turns)}
+            items={approvalRows(period.approvalList)}
+            format={formatCount}
+            empty={emptyText('承認だけの返事')}
+          />
+        </div>
       </div>
 
       <section className="analytics-block">
-        <h3 title={STRETCH_TITLE}>長く走れた指示（15 分以上）</h3>
-        {longTurns.length === 0 && (
-          <div className="analytics-empty">
-            {beforeRange || !analytics ? rangeEmptyText : 'この週に 15 分以上走れた指示はありません'}
-          </div>
-        )}
+        <h3 title={`${STRETCH_TITLE}\n${allTime ? '長い順' : '新しい順'}`}>
+          長く走れた指示（15 分以上）
+          {longTurns.length > 0 && <span className="analytics-count"> {longTurns.length} 件</span>}
+        </h3>
+        {longTurns.length === 0 && <div className="analytics-empty">{emptyText('15 分以上走れた指示')}</div>}
         {longTurns.map((turn) => (
           <button
             key={`${turn.sessionId}:${turn.startMs}`}
@@ -452,6 +474,7 @@ export default function AnalyticsView({
                 projectDir: turn.projectDir,
                 cwd: turn.cwd,
                 title: turn.prompt,
+                startMs: turn.startMs,
               })
             }
             title={turn.prompt}

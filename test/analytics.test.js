@@ -202,8 +202,8 @@ describe('getAnalytics', () => {
 
     const options = { dir, cacheFile, activityCacheFile: join(root, 'activity.json'), now: BASE + 60 * MIN };
     const first = await getAnalytics(options);
-    assert.equal(first.weeks.length, 12);
-    assert.equal(first.weeks.at(-1), '2026-11-16');
+    // 一番古い記録の週から今週まで
+    assert.deepEqual(first.weeks, ['2026-11-09', '2026-11-16']);
     const sessionOf = (data, id) => data.sessions.find((s) => s.sessionId === id);
     const main1 = sessionOf(first, 'sess-1');
     assert.deepEqual([main1.cwd, main1.projectDir, main1.headless], ['/home/me/app', '-home-me-app', false]);

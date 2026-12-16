@@ -6,6 +6,7 @@ import {
   mainRepository,
   prLabel,
   relativeToCwd,
+  targetTurnIndexes,
 } from '../client/src/utils/sessionTurns.js';
 
 // ローカル時刻で組み立てる（表示はローカル時刻）
@@ -93,5 +94,23 @@ describe('formatDuration / formatTurnTime（境界）', () => {
   it('同じ月日でも年や月が違えば日付を付ける', () => {
     assert.equal(formatTurnTime(local(2026, 10, 4, 13, 30), local(2025, 10, 4, 9, 0)), '10/4 13:30');
     assert.equal(formatTurnTime(local(2026, 10, 4, 13, 30), local(2026, 9, 4, 9, 0)), '10/4 13:30');
+  });
+});
+
+describe('targetTurnIndexes', () => {
+  const turns = [0, 10, 20].map((min) => ({ startedAt: local(2026, 11, 18, 12, min) }));
+  const ms = (min) => Date.parse(local(2026, 11, 18, 12, min));
+
+  it('帯の間に出した指示を全部、開始時刻だけならその 1 件を返す', () => {
+    assert.deepEqual(targetTurnIndexes(turns, { startMs: ms(10), endMs: ms(30) }), [1, 2]);
+    assert.deepEqual(targetTurnIndexes(turns, { startMs: ms(0), endMs: ms(10) }), [0]);
+    assert.deepEqual(targetTurnIndexes(turns, { startMs: ms(10) }), [1]);
+  });
+
+  it('間に指示が無ければ直前の指示、時刻が無ければ何も選ばない', () => {
+    assert.deepEqual(targetTurnIndexes(turns, { startMs: ms(15), endMs: ms(18) }), [1]);
+    assert.deepEqual(targetTurnIndexes(turns, { startMs: ms(0) - 5, endMs: ms(0) - 1 }), []);
+    assert.deepEqual(targetTurnIndexes(turns, {}), []);
+    assert.deepEqual(targetTurnIndexes(undefined, { startMs: 1 }), []);
   });
 });

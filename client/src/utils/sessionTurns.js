@@ -61,3 +61,14 @@ export function mainRepository(turns) {
   }
   return best;
 }
+
+// 詳細を開く元になった指示の位置。カレンダーの帯（startMs〜endMs）ならその間に出した指示、
+// 長く走れた指示（startMs だけ）ならその 1 件。間に指示が無ければ（長い作業の途中の帯）、直前の指示が対象
+export function targetTurnIndexes(turns, { startMs, endMs = startMs + 1 } = {}) {
+  if (!Number.isFinite(startMs)) return [];
+  const starts = (turns || []).map((turn) => Date.parse(turn.startedAt));
+  const inside = starts.flatMap((ms, i) => (ms >= startMs && ms < endMs ? [i] : []));
+  if (inside.length > 0) return inside;
+  const before = starts.findLastIndex((ms) => ms < startMs);
+  return before === -1 ? [] : [before];
+}

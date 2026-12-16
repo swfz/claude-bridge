@@ -236,7 +236,7 @@ test.describe('ホーム画面', () => {
     page,
   }) => {
     await page.clock.setFixedTime(new Date('2026-08-10T09:30:00.000Z'));
-    // fixture の活動はサーバーの「直近 12 週」に入らないので、集計の応答だけ差し替える
+    // 件数を決めて比べるので、集計の応答だけ差し替える
     const cell = (minutes, activeMs) => ({
       stretches: minutes.map((m) => m * 60_000),
       commits: 0,
@@ -253,6 +253,8 @@ test.describe('ホーム画面', () => {
       headless,
       weeks: { '2026-08-10': week },
     });
+    const old = session('y', 'old-project', false, cell([30], 36_000_000));
+    old.weeks = { '2026-01-05': { ...cell([30], 36_000_000), skills: { blog: [4, 0] } } };
     await page.routeWebSocket(/.*/, (ws) => {
       const server = ws.connectToServer();
       server.onMessage((message) => {
@@ -260,10 +262,11 @@ test.describe('ホーム画面', () => {
         ws.send(
           JSON.stringify({
             type: 'analytics',
-            weeks: ['2026-08-03', '2026-08-10'],
+            weeks: ['2026-01-05', '2026-08-03', '2026-08-10'],
             sessions: [
               session('e2e-fixture-session-1', 'fixture-project', false, cell([1, 20], 3_600_000)),
               session('x', 'cron-project', true, cell([2, 2, 2], 7_200_000)),
+              old,
             ],
             longTurns: [],
             generatedAt: '2026-08-10T09:30:00.000Z',
@@ -278,12 +281,14 @@ test.describe('ホーム画面', () => {
     const project = view.getByLabel('プロジェクト', { exact: true });
     const launch = view.getByRole('group', { name: '起動のしかた' });
     const positions = () =>
-      page.evaluate(() =>
-        ['.analytics-slice', '.analytics-heat', '.analytics-tiles', '.cal-scroll', '.analytics-blocks'].map((s) => {
-          const { top, height } = globalThis.document.querySelector(s).getBoundingClientRect();
-          return [s, top, height];
-        }),
-      );
+      page.evaluate(() => {
+        const rectOf = (s) => globalThis.document.querySelector(s).getBoundingClientRect();
+        // クリックでスクロールしても比べられるよう、見出しからの距離で測る
+        const origin = rectOf('.analytics-header').top;
+        return ['.analytics-slice', '.analytics-heat', '.analytics-tiles', '.cal-scroll', '.analytics-blocks'].map(
+          (s) => [s, rectOf(s).top - origin, rectOf(s).height],
+        );
+      });
 
     await expect(tile('turns')).toHaveText('2');
     await expect(view.locator('.cal-seg')).not.toHaveCount(0, { timeout: 30_000 });
@@ -291,6 +296,20 @@ test.describe('ホーム画面', () => {
     const block = (title) =>
       view.locator('.analytics-block').filter({ has: page.getByRole('heading', { name: title }) });
     await expect(block('承認だけの返事')).toContainText('指示の 50.0% · 返すまで中央値 2.0分');
+    await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('6');
+
+    // 下の内訳だけ全期間に切り替わり、上の数字と位置は変わらない
+    const period = view.getByRole('group', { name: '内訳の期間' });
+    await period.getByRole('button', { name: '全期間' }).click();
+    await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText(['6', '4']);
+    await expect(block('プロジェクト別の AI 稼働').locator('.analytics-bar-label')).toHaveText([
+      'old-project',
+      'cron-project',
+      'fixture-project',
+    ]);
+    await expect(tile('turns')).toHaveText('2');
+    expect(await positions()).toEqual(before);
+    await period.getByRole('button', { name: 'この週' }).click();
     await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('6');
 
     await launch.getByRole('button', { name: 'claude -p' }).click();
@@ -310,10 +329,15 @@ test.describe('ホーム画面', () => {
     // 共有モードでは、センシティブ指定のセッションしか無いプロジェクトを選択肢に出さず、選択も外れる
     await page.evaluate(() => localStorage.setItem('homeSensitiveSessions', JSON.stringify(['e2e-fixture-session-1'])));
     await page.reload();
-    await expect(project.locator('option')).toHaveText(['すべてのプロジェクト', 'cron-project', 'fixture-project']);
+    await expect(project.locator('option')).toHaveText([
+      'すべてのプロジェクト',
+      'old-project',
+      'cron-project',
+      'fixture-project',
+    ]);
     await project.selectOption('fixture-project');
     await page.keyboard.press('Alt+Shift+S');
-    await expect(project.locator('option')).toHaveText(['すべてのプロジェクト', 'cron-project']);
+    await expect(project.locator('option')).toHaveText(['すべてのプロジェクト', 'old-project', 'cron-project']);
     await expect(project).toHaveValue('');
   });
 
@@ -335,6 +359,14 @@ test.describe('ホーム画面', () => {
     await expect(longTurns.nth(10)).toHaveClass(/selected/);
     await expect(activity.locator('.analytics-range')).toContainText('2026/8/3');
     await longTurns.last().click();
+
+    // カレンダーは畳めて、リロードしても畳んだまま
+    const calendarToggle = activity.getByRole('button', { name: 'カレンダー' });
+    await calendarToggle.click();
+    await expect(activity.locator('.cal-scroll')).toHaveCount(0);
+    await page.reload();
+    await expect(calendarToggle).toHaveAttribute('aria-expanded', 'false');
+    await calendarToggle.click();
 
     // 1 週間 = 7 列
     await expect(activity.locator('.cal-day')).toHaveCount(7);
@@ -369,6 +401,8 @@ test.describe('ホーム画面', () => {
     await expect(detail.locator('.session-detail-title')).toHaveText(FIXTURE_TITLE);
     await expect(detail.locator('.session-turn').first()).toContainText('claude-bridge の E2E テスト用 fixture です');
     await expect(detail.locator('.session-detail-totals')).toContainText('指示 2');
+    // 帯の時間に出した指示に印が付く
+    await expect(detail.locator('.session-turn.target').first()).toBeVisible();
 
     // Esc で閉じる → もう一度開いて「開く」
     await page.keyboard.press('Escape');
