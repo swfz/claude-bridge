@@ -12,6 +12,7 @@ import {
   emptyBusyState,
   getActivityCalendar,
   getActivityHeatmap,
+  isHeadlessHead,
   listActiveSessionIds,
   noteCostState,
   resetActivityHeatmapState,
@@ -1489,5 +1490,18 @@ describe('/branch で複製された行（forkedFrom）', () => {
       a.prompts.map(([minute]) => minute),
       [Math.floor(A_DAY / 60000)],
     );
+  });
+});
+
+describe('isHeadlessHead', () => {
+  const line = (entrypoint, extra) => JSON.stringify({ type: 'user', ...extra, entrypoint });
+  const copied = { forkedFrom: { sessionId: 'x', messageUuid: 'y' } };
+
+  it('最初の entrypoint で決め、/branch が複製した行は見ない', () => {
+    assert.equal(isHeadlessHead(['{"type":"mode"}', line('sdk-cli')]), true);
+    assert.equal(isHeadlessHead([line('cli'), line('sdk-cli')]), false);
+    assert.equal(isHeadlessHead([line('sdk-cli', copied), line('cli')]), false);
+    assert.equal(isHeadlessHead([line('sdk-cli', copied)]), false);
+    assert.equal(isHeadlessHead([]), false);
   });
 });

@@ -766,7 +766,12 @@ export default function App() {
 
   useEffect(() => {
     return on('analytics', (msg) => {
-      setAnalytics({ weeks: msg.weeks || [], longTurns: msg.longTurns || [], generatedAt: msg.generatedAt });
+      setAnalytics({
+        weeks: msg.weeks || [],
+        sessions: msg.sessions || [],
+        longTurns: msg.longTurns || [],
+        generatedAt: msg.generatedAt,
+      });
       setAnalyticsLoading(false);
     });
   }, [on]);
