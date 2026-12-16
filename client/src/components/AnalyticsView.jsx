@@ -557,15 +557,16 @@ export default function AnalyticsView({
                 sessionId: turn.sessionId,
                 projectDir: turn.projectDir,
                 cwd: turn.cwd,
-                title: turn.prompt,
+                title: turn.title || turn.prompt,
                 startMs: turn.startMs,
               })
             }
-            title={turn.prompt}
+            title={[turn.title, turn.prompt].filter(Boolean).join('\n')}
           >
             <span className="analytics-turn-at">{formatStartedAt(turn.startMs)}</span>
             <span className="analytics-turn-duration">{formatStretch(turn.activeMs)}</span>
             <span className="analytics-turn-project">{projectLabel(turn)}</span>
+            <span className="analytics-turn-title">{turn.title}</span>
             <span className="analytics-turn-prompt">{turn.prompt}</span>
           </button>
         ))}

@@ -432,7 +432,7 @@ body.light-mode .analytics-heat-row[data-metric='approvals'] {
 
 .analytics-turn {
   display: grid;
-  grid-template-columns: 84px 80px 140px minmax(0, 1fr);
+  grid-template-columns: 84px 80px 140px minmax(0, 2fr) minmax(0, 3fr);
   gap: 12px;
   width: 100%;
   padding: 7px 4px;
@@ -457,6 +457,6 @@ body.light-mode .analytics-heat-row[data-metric='approvals'] {
 }
 
 .analytics-turn-duration,
-.analytics-turn-prompt {
+.analytics-turn-title {
   color: var(--text-primary);
 }

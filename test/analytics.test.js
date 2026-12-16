@@ -219,6 +219,7 @@ describe('getAnalytics', () => {
         projectDir: '-home-me-app',
         cwd: '/home/me/app',
         headless: false,
+        title: '任せた',
         startMs: BASE,
         activeMs: 20 * MIN,
         prompt: '任せた',
@@ -278,6 +279,25 @@ describe('getAnalytics', () => {
     const [session] = data.sessions;
     assert.deepEqual([session.cwd, session.headless], ['/w/p', true]);
     assert.deepEqual(session.days['2026-11-18'].models, { m: 10 });
-    assert.equal(session.days['2026-11-18'].activeMs, 3 * MIN);
+    const { activeMs, subagentMs, advisorMs } = session.days['2026-11-18'];
+    assert.deepEqual([activeMs, subagentMs, advisorMs], [3 * MIN, 2 * MIN, 0]);
+  });
+
+  it('長く走れた指示にタイトルを付ける（/rename → 自動 → 最初の指示）', async () => {
+    const titleOf = async (...extra) => {
+      const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
+      const dir = join(root, 'projects');
+      await mkdir(join(dir, '-p'), { recursive: true });
+      const long = [prompt(0), reply(9), reply(18)];
+      await writeFile(join(dir, '-p', 'sess-1.jsonl'), jsonl([...long, ...extra]));
+      const options = { dir, cacheFile: join(root, 'c.json'), activityCacheFile: join(root, 'a.json') };
+      return (await getAnalytics(options)).longTurns.map((turn) => turn.title);
+    };
+    const ai = (aiTitle) => ({ type: 'ai-title', aiTitle });
+    const custom = (customTitle) => ({ type: 'custom-title', customTitle });
+    assert.deepEqual(await titleOf(), ['直して']);
+    assert.deepEqual(await titleOf(ai('古い'), ai('自動'), ai('')), ['自動']);
+    assert.deepEqual(await titleOf(custom('付けた\n名前'), ai('自動')), ['付けた 名前']);
+    assert.deepEqual(await titleOf(ai('自動'), custom('付けた'), custom('')), ['自動']);
   });
 });
