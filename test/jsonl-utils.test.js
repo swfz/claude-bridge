@@ -550,6 +550,23 @@ describe('スラッシュコマンドとスキルの展開', () => {
     assert.equal(skillNameOf(user('<system-reminder>…', { isMeta: true })), null);
   });
 
+  it('skillNameOf は前置きの無い同梱スキル（/loop など）を invokedSkill から拾う', () => {
+    const body = [{ type: 'text', text: '# /loop — schedule a recurring or self-paced prompt\n\n手順…' }];
+    const loop = { invokedSkill: { name: 'loop', path: 'bundled:loop' } };
+    assert.equal(skillNameOf(user(body, { isMeta: true, ...loop })), 'loop');
+    assert.deepEqual(injectedSenderOf(user(body, { isMeta: true, ...loop })), { kind: 'skill', name: 'loop' });
+    // isMeta でなければ人の発言
+    assert.equal(skillNameOf(user(body, loop)), null);
+    // プラグインのスキルは名前空間付きのまま
+    assert.equal(
+      skillNameOf(user(SKILL_BODY, { isMeta: true, invokedSkill: { name: 'a:ship', path: 'plugin:a:ship' } })),
+      'a:ship',
+    );
+    // name が使えなければ前置きから拾う
+    assert.equal(skillNameOf(user(SKILL_BODY, { isMeta: true, invokedSkill: { name: '' } })), 'ship');
+    assert.equal(skillNameOf(user(body, { isMeta: true, invokedSkill: {} })), null);
+  });
+
   it('スキルの展開の送り手は skill', () => {
     assert.deepEqual(injectedSenderOf(user(SKILL_BODY, { isMeta: true })), { kind: 'skill', name: 'ship' });
   });

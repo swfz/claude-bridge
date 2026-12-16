@@ -380,11 +380,15 @@ export function parseSlashCommand(text) {
   return { name: name.startsWith('/') ? name : `/${name}`, args };
 }
 
-// スキル呼び出しで Claude Code が差し込む SKILL.md の展開（isMeta、本文が `Base directory for this skill: <dir>`）の
-// スキル名。人が打った指示ではないので「You」と分けて畳んで見せる。該当しなければ null
+// スキル呼び出しで Claude Code が差し込む SKILL.md の展開（isMeta）のスキル名。人が打った指示ではないので
+// 「You」と分けて畳んで見せる。該当しなければ null。
+// `/loop` などファイルを持たない同梱スキルは本文に `Base directory for this skill: <dir>` の前置きが無いので、
+// レコードの `invokedSkill: {name, path}` を先に見る。前置きの判定は invokedSkill を持たない古い版の記録用
 const SKILL_BODY_PREFIX = 'Base directory for this skill:';
 export function skillNameOf(record) {
   if (!record || record.type !== 'user' || !record.isMeta) return null;
+  const invoked = record.invokedSkill?.name;
+  if (typeof invoked === 'string' && invoked) return invoked;
   const text = extractTextContent(record.message, 0).trimStart();
   if (!text.startsWith(SKILL_BODY_PREFIX)) return null;
   const dir = text.slice(SKILL_BODY_PREFIX.length).split('\n')[0].trim().replace(/\/+$/, '');
