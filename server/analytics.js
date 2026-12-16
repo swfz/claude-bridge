@@ -260,42 +260,21 @@ function saveCache(cacheFile, files) {
   }
 }
 
-function weekStart(ms) {
-  const date = new Date(ms);
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
-  return date;
-}
+const emptyDay = () => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, approvals: [], skills: {} });
 
-const weekKeyOf = (ms) => localDateKey(weekStart(ms));
-
-// 一番古い記録の週から今週までの月曜の並び
-function weeksBetween(first, now) {
-  const weeks = [];
-  const date = weekStart(now);
-  do {
-    weeks.unshift(localDateKey(date));
-    date.setDate(date.getDate() - 7);
-  } while (first && localDateKey(date) >= first);
-  return weeks;
-}
-
-const emptyWeek = () => ({ stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, approvals: [], skills: {} });
-
-// セッション × 週の内訳にする。画面が使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
+// セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
 // 足し合わせられない中央値などはここでは出さない
-function summarize(dir, files, activeSessions, now) {
-  const weekOfDate = (date) => weekKeyOf(new Date(`${date}T00:00:00`));
+function summarize(dir, files, activeSessions) {
   const sessions = new Map();
   const sessionOf = (sessionId, projectDir) => {
     let session = sessions.get(sessionId);
     if (!session) {
-      session = { sessionId, projectDir, cwd: null, headless: false, weeks: {} };
+      session = { sessionId, projectDir, cwd: null, headless: false, days: {} };
       sessions.set(sessionId, session);
     }
     return session;
   };
-  const cellOf = (session, week) => (session.weeks[week] ||= emptyWeek());
+  const cellOf = (session, date) => (session.days[date] ||= emptyDay());
   const longTurns = { interactive: [], headless: [] };
   const prs = new Map();
 
@@ -314,7 +293,7 @@ function summarize(dir, files, activeSessions, now) {
     }
     const open = toTurn(entry.open);
     for (const [startMs, activeMs, prompt, approval] of open ? [...entry.turns, open] : entry.turns) {
-      const cell = cellOf(session, weekKeyOf(startMs));
+      const cell = cellOf(session, localDateKey(new Date(startMs)));
       cell.stretches.push(activeMs);
       if (approval) cell.approvals.push(approval);
       if (activeMs < LONG_TURN_MS) continue;
@@ -332,35 +311,36 @@ function summarize(dir, files, activeSessions, now) {
     for (const [ms, name, byHuman] of entry.skills) {
       // __proto__ や constructor という名前だと、下の ||= が全オブジェクト共通の prototype を書き換える
       if (name in Object.prototype) continue;
-      const cell = cellOf(session, weekKeyOf(ms));
+      const cell = cellOf(session, localDateKey(new Date(ms)));
       const counts = (cell.skills[name] ||= [0, 0]);
       counts[byHuman ? 0 : 1] += 1;
     }
     for (const ms of entry.commits) {
-      const cell = cellOf(session, weekKeyOf(ms));
+      const cell = cellOf(session, localDateKey(new Date(ms)));
       cell.commits += 1;
     }
     for (const [url, ms] of Object.entries(entry.prs)) {
       if (!(prs.get(url)?.ms <= ms)) prs.set(url, { ms, session });
     }
     for (const [date, models] of Object.entries(entry.tokens)) {
-      const cell = cellOf(session, weekOfDate(date));
+      const cell = cellOf(session, date);
       for (const [model, tokens] of Object.entries(models)) cell.models[model] = (cell.models[model] || 0) + tokens;
     }
   }
-  // 同じ PR は複数のセッションに出るので、最初に出たセッション・週で 1 回だけ数える
+  // 同じ PR は複数のセッションに出るので、最初に出たセッション・日で 1 回だけ数える
   for (const { ms, session } of prs.values()) {
-    const cell = cellOf(session, weekKeyOf(ms));
+    const cell = cellOf(session, localDateKey(new Date(ms)));
     cell.prs += 1;
   }
   for (const { sessionId, projectDir, days } of activeSessions) {
     for (const [date, ms] of Object.entries(days)) {
-      cellOf(sessionOf(sessionId, projectDir), weekOfDate(date)).activeMs += ms;
+      cellOf(sessionOf(sessionId, projectDir), date).activeMs += ms;
     }
   }
-  const shown = [...sessions.values()].filter((session) => Object.keys(session.weeks).length > 0);
+  const shown = [...sessions.values()].filter((session) => Object.keys(session.days).length > 0);
   return {
-    weeks: weeksBetween(shown.flatMap((session) => Object.keys(session.weeks)).sort()[0], now),
+    // 一番古い記録の日付
+    from: shown.flatMap((session) => Object.keys(session.days)).sort()[0] ?? null,
     sessions: shown,
     longTurns: Object.values(longTurns).flatMap((turns) =>
       turns.sort((a, b) => b.startMs - a.startMs).slice(0, LONG_TURNS_MAX),
@@ -405,5 +385,5 @@ export async function getAnalytics({
     inflight,
     getSessionActiveMs({ dir, cacheFile: activityCacheFile }),
   ]);
-  return { ...summarize(dir, files, activeSessions, now), generatedAt: new Date(now).toISOString() };
+  return { ...summarize(dir, files, activeSessions), generatedAt: new Date(now).toISOString() };
 }

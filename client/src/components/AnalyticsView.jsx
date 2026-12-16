@@ -1,27 +1,31 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TbRefresh } from 'react-icons/tb';
 import {
   APPROVAL_TITLE,
+  LAUNCHES,
+  PERIOD_PRESETS,
+  STRETCH_LABELS,
+  STRETCH_TITLE,
   approvalRows,
   approvalSummary,
-  skillRows,
-  STRETCH_LABELS,
-  LAUNCHES,
-  STRETCH_TITLE,
-  matchesSlice,
-  projectOptions,
-  summarizeWeeks,
-  weekHeatLevel,
   buildWeekRows,
-  dateKey,
   formatShare,
   formatStartedAt,
   formatStretch,
+  keyMs,
   longTurnsOf,
-  mergeWeeks,
+  matchesSlice,
   modelRows,
+  periodDays,
+  presetPeriod,
   projectBusy,
   projectLabel,
+  projectOptions,
+  shiftPeriod,
+  skillRows,
+  summarizePeriod,
+  weekHeatLevel,
+  weeksPeriod,
 } from '../utils/analytics.js';
 import { formatWeekRange, shiftWeek, startOfWeek } from '../utils/calendar.js';
 import {
@@ -45,7 +49,7 @@ const PRS = {
   key: 'prs',
   label: 'PR',
   format: orDash(formatCount),
-  title: 'セッションに出てきた PR の数（同じ PR は最初の週に 1 回）',
+  title: 'セッションに出てきた PR の数（同じ PR は最初の日に 1 回）',
 };
 const TOKENS = {
   key: 'tokens',
@@ -68,7 +72,7 @@ const TRENDS = [
   { key: 'approvals', label: '承認だけの返事（回）', format: orDash(formatCount), title: APPROVAL_TITLE },
 ];
 
-// 選んだ週の数字。前の週の値を添える
+// 期間の数字。直前の同じ長さの期間の値を添える
 const TILES = [
   ACTIVE,
   {
@@ -96,14 +100,17 @@ const TILES = [
 ];
 
 // 指標 × 週のヒートマップ。単位が違うので、濃さは行（指標）ごとに最大の週を基準にする
-function WeekHeatmap({ rows, weekStartMs, thisWeek, onSelectWeek }) {
-  const selected = (row) => (row.startMs === weekStartMs ? ' selected' : '');
+function WeekHeatmap({ rows, period, thisWeek, onSelect }) {
+  // 期間に重なる週。1 週だけならマスも枠で囲む（何週もあると枠だらけになるので、見出しだけにする）
+  const overlapped = rows.filter((row) => row.period.to >= (period.from ?? '') && row.period.from <= period.to);
+  const inRange = (row) => (overlapped.includes(row) ? ' selected' : '');
+  const selected = (row) => (overlapped.length === 1 ? inRange(row) : '');
   return (
     <div className="analytics-heat">
       <div className="analytics-heat-row">
         <span />
         {rows.map((row) => (
-          <span key={row.key} className={`analytics-heat-week${selected(row)}`}>
+          <span key={row.key} className={`analytics-heat-week${inRange(row)}`}>
             {formatStartedAt(row.startMs).split(' ')[0]}
             {row.startMs === thisWeek && <span className="analytics-heat-partial"> 途中</span>}
           </span>
@@ -126,7 +133,7 @@ function WeekHeatmap({ rows, weekStartMs, thisWeek, onSelectWeek }) {
                 tabIndex={-1}
                 className={`analytics-heat-cell level-${weekHeatLevel(row[trend.key], max)}${selected(row)}`}
                 title={`${formatWeekRange(row.startMs)}${row.startMs === thisWeek ? '（途中）' : ''}\n${trend.label} ${trend.format(row[trend.key])}`}
-                onClick={() => onSelectWeek(row.startMs)}
+                onClick={() => onSelect(row.period)}
               >
                 {trend.format(row[trend.key])}
               </button>
@@ -138,10 +145,97 @@ function WeekHeatmap({ rows, weekStartMs, thisWeek, onSelectWeek }) {
   );
 }
 
+// 日付の入力。キーボードで打っている途中や範囲外の日付は反映せず、離れたら元に戻す
+function DateField({ value, onCommit, ...props }) {
+  const [draft, setDraft] = useState(null);
+  return (
+    <input
+      type="date"
+      className="analytics-date"
+      value={draft ?? value}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        if (e.target.value && e.target.validity.valid) onCommit(e.target.value);
+      }}
+      onBlur={() => setDraft(null)}
+      {...props}
+    />
+  );
+}
+
+// 期間の指定。first は一番古い記録の日付
+function PeriodForm({ period, onChange, first }) {
+  const now = Date.now();
+  const latest = weeksPeriod(now).to;
+  const from = period.from ?? first ?? '';
+  const limits = { min: first && first < from ? first : from, max: latest, disabled: !first };
+  // 開始と終了が逆転したら、もう一方も同じ日に動かす。打っている途中の日付（11 月の「1」など）で動いた分が
+  // 残らないよう、入力を始めたときの期間から計算する
+  const base = useRef(null);
+  const rememberBase = () => {
+    base.current = { from, to: period.to };
+  };
+  const next = shiftPeriod(period, 1);
+  const moves = [
+    { label: '前の期間', icon: '◀', to: shiftPeriod(period, -1) },
+    { label: '次の期間', icon: '▶', to: next && next.to <= latest ? next : null },
+  ];
+  return (
+    <div className="analytics-period" role="group" aria-label="期間">
+      <div className="activity-segmented">
+        {PERIOD_PRESETS.map((preset) => {
+          const target = presetPeriod(preset, now);
+          const active = period.from === target.from && period.to === target.to;
+          return (
+            <button
+              key={preset.key}
+              type="button"
+              className={`activity-segment${active ? ' active' : ''}`}
+              aria-pressed={active}
+              title={preset.count ? `今週までの ${preset.count} 週間（月曜始まり）` : '残っているログ全部'}
+              onClick={() => onChange(target)}
+            >
+              {preset.label}
+            </button>
+          );
+        })}
+      </div>
+      <DateField
+        aria-label="開始日"
+        value={from}
+        {...limits}
+        onFocus={rememberBase}
+        onCommit={(value) => onChange({ from: value, to: value > base.current.to ? value : base.current.to })}
+      />
+      <span className="analytics-count">〜</span>
+      <DateField
+        aria-label="終了日"
+        value={period.to}
+        {...limits}
+        onFocus={rememberBase}
+        onCommit={(value) => onChange({ from: value < base.current.from ? value : base.current.from, to: value })}
+      />
+      {moves.map(({ label, icon, to }) => (
+        <button
+          key={label}
+          type="button"
+          className="cal-nav"
+          onClick={() => onChange(to)}
+          disabled={!to}
+          title={`${label}（同じ長さだけずらす）`}
+          aria-label={label}
+        >
+          {icon}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // 使い方の絞り込み。選択肢が届いても動かないよう、プルダウンの幅は固定する
 function SliceBar({ launch, onLaunch, project, onProject, projects }) {
   return (
-    <div className="analytics-slice">
+    <>
       <div className="activity-segmented" role="group" aria-label="起動のしかた">
         {LAUNCHES.map((item) => (
           <button
@@ -169,7 +263,7 @@ function SliceBar({ launch, onLaunch, project, onProject, projects }) {
           </option>
         ))}
       </select>
-    </div>
+    </>
   );
 }
 
@@ -223,16 +317,13 @@ function BarList({ title, hint, items, format, empty, note, rows, tall = false }
   );
 }
 
-// Analytics 画面。稼働の振り返りが主役で、見る週を 1 つ選ぶと数字・カレンダー・内訳がその週に揃う。
-// 週はヒートマップのマスのクリックか、見出しの ◀ ▶ で選ぶ。使い方の絞り込みは全部の表示に効く
-// （どちらもその場限りなので保存しない）
+// Analytics 画面。稼働の振り返りが主役。一番上のフォームで選んだ期間と使い方が、数字・内訳・長く走れた指示に効く
+// （その場限りなので保存しない）。ヒートマップは今週までの 12 週で固定し、マスのクリックでその週を選べる。
+// カレンダーは 1 週間ずつなので、期間の最後の週を出す
 export default function AnalyticsView({
   analytics,
   analyticsLoading,
   onRequestAnalytics,
-  heatmap,
-  heatmapLoading,
-  onRefreshHeatmap,
   calendar,
   calendarLoading,
   onRequestCalendar,
@@ -249,11 +340,9 @@ export default function AnalyticsView({
   error,
   onDismissError,
 }) {
-  const [weekStartMs, setWeekStartMs] = useState(() => startOfWeek(Date.now()));
+  const [period, setPeriod] = useState(() => weeksPeriod(Date.now()));
   const [launch, setLaunch] = useState('all');
   const [selectedProject, setSelectedProject] = useState('');
-  // 下の内訳だけ、選んだ週の代わりに残っているログ全部で集計する
-  const [allTime, setAllTime] = useState(false);
   const [detailTarget, setDetailTarget] = useState(null);
   const closeDetail = useCallback(() => setDetailTarget(null), []);
 
@@ -261,6 +350,7 @@ export default function AnalyticsView({
     onRequestAnalytics();
   }, [onRequestAnalytics]);
 
+  const weekStartMs = startOfWeek(Math.min(keyMs(period.to), Date.now()));
   const requestWeek = useCallback(
     () => onRequestCalendar({ fromMs: weekStartMs, toMs: shiftWeek(weekStartMs, 1) }),
     [onRequestCalendar, weekStartMs],
@@ -271,7 +361,6 @@ export default function AnalyticsView({
 
   const refresh = () => {
     onRequestAnalytics();
-    onRefreshHeatmap();
     requestWeek();
   };
 
@@ -283,20 +372,18 @@ export default function AnalyticsView({
   const projectNames = useMemo(() => projectOptions(visibleSessions), [visibleSessions]);
   const project = projectNames.includes(selectedProject) ? selectedProject : '';
   const slice = useMemo(() => ({ launch, project }), [launch, project]);
-  const sliced = launch !== 'all' || project !== '';
-  const weeks = useMemo(() => summarizeWeeks(analytics, slice), [analytics, slice]);
 
   const thisWeek = startOfWeek(Date.now());
   const rows = useMemo(
     // 週が変わったら（開いたまま月曜を迎えたら）作り直す
-    () => buildWeekRows({ heatmapDays: heatmap?.days, weeks, sliced, now: thisWeek }),
-    [heatmap, weeks, sliced, thisWeek],
+    () => buildWeekRows(analytics?.sessions, slice, thisWeek),
+    [analytics, slice, thisWeek],
   );
-  // 選んだ週と前の週。ヒートマップに並ぶ 12 週より前の週も選べる
-  const [previous, current] = useMemo(
-    () => buildWeekRows({ heatmapDays: heatmap?.days, weeks, sliced, now: weekStartMs, count: 2 }),
-    [heatmap, weeks, sliced, weekStartMs],
-  );
+  const current = useMemo(() => summarizePeriod(analytics?.sessions, slice, period), [analytics, slice, period]);
+  const previous = useMemo(() => {
+    const before = shiftPeriod(period, -1);
+    return before && summarizePeriod(analytics?.sessions, slice, before);
+  }, [analytics, slice, period]);
 
   const visibleCalendar = useMemo(() => {
     if (!calendar) return calendar;
@@ -304,58 +391,29 @@ export default function AnalyticsView({
     return { ...calendar, sessions: shown.filter((session) => matchesSlice(session, slice)) };
   }, [calendar, shareMode, sensitive, slice]);
 
-  // 下の内訳。期間は選んだ週か全期間
-  const weekKey = dateKey(weekStartMs);
   const longTurns = useMemo(() => {
-    const turns = longTurnsOf(analytics?.longTurns, allTime ? null : weekStartMs, slice);
+    const turns = longTurnsOf(analytics?.longTurns, period, slice);
     return shareMode ? splitSensitive(turns, sensitive).visible : turns;
-  }, [analytics, allTime, weekStartMs, shareMode, sensitive, slice]);
+  }, [analytics, period, shareMode, sensitive, slice]);
   const projects = useMemo(
-    () => projectBusy(visibleSessions, { week: allTime ? null : weekKey, slice, colorOf: dirColorOf }),
-    [visibleSessions, allTime, weekKey, slice, dirColorOf],
+    () => projectBusy(visibleSessions, { period, slice, colorOf: dirColorOf }),
+    [visibleSessions, period, slice, dirColorOf],
   );
-  const inPeriod = useMemo(
-    () => (list) => mergeWeeks(allTime ? list : list.filter((week) => week.from === weekKey)),
-    [allTime, weekKey],
-  );
-  const period = useMemo(() => inPeriod(weeks), [inPeriod, weeks]);
   // スキル名にはプロジェクトの名前が入ることがあるので、共有モードではセンシティブ指定のセッションの分を除く
-  const skills = useMemo(() => {
-    const shown = shareMode && analytics ? summarizeWeeks({ ...analytics, sessions: visibleSessions }, slice) : weeks;
-    return skillRows(inPeriod(shown).skills);
-  }, [analytics, visibleSessions, weeks, slice, shareMode, inPeriod]);
-  const stretches = period.buckets.map((value, i) => ({ key: STRETCH_LABELS[i], label: STRETCH_LABELS[i], value }));
-  const models = modelRows(period.models);
-  const busy = analyticsLoading || heatmapLoading || calendarLoading;
-  const emptyText = (what) => (analytics ? `${allTime ? '' : 'この週に'}${what}はありません` : '集計中…');
+  const skills = useMemo(
+    () => skillRows((shareMode ? summarizePeriod(visibleSessions, slice, period) : current)?.skills),
+    [visibleSessions, slice, period, shareMode, current],
+  );
+  const stretches = STRETCH_LABELS.map((label, i) => ({ key: label, label, value: current?.buckets[i] ?? 0 }));
+  const models = modelRows(current?.models);
+  const oneWeek = periodDays(period) === 7;
+  const busy = analyticsLoading || calendarLoading;
+  const emptyText = (what) => (analytics ? `この期間に${what}はありません` : '集計中…');
 
   return (
     <div className="analytics-view">
       <div className="analytics-header">
         <h2>Analytics</h2>
-        <div className="analytics-week-nav">
-          <button className="cal-nav" onClick={() => setWeekStartMs(thisWeek)} disabled={weekStartMs === thisWeek}>
-            今週
-          </button>
-          <button
-            className="cal-nav"
-            onClick={() => setWeekStartMs((ms) => shiftWeek(ms, -1))}
-            title="前の週"
-            aria-label="前の週"
-          >
-            ◀
-          </button>
-          <button
-            className="cal-nav"
-            onClick={() => setWeekStartMs((ms) => shiftWeek(ms, 1))}
-            disabled={weekStartMs >= thisWeek}
-            title="次の週"
-            aria-label="次の週"
-          >
-            ▶
-          </button>
-          <span className="analytics-range">{formatWeekRange(weekStartMs)}</span>
-        </div>
         <button
           className={`activity-refresh${busy ? ' busy' : ''}`}
           onClick={refresh}
@@ -376,22 +434,27 @@ export default function AnalyticsView({
         </div>
       )}
 
-      <SliceBar
-        launch={launch}
-        onLaunch={setLaunch}
-        project={project}
-        onProject={setSelectedProject}
-        projects={projectNames}
-      />
+      <div className="analytics-slice">
+        <PeriodForm period={period} onChange={setPeriod} first={analytics?.from} />
+        <SliceBar
+          launch={launch}
+          onLaunch={setLaunch}
+          project={project}
+          onProject={setSelectedProject}
+          projects={projectNames}
+        />
+      </div>
 
-      <WeekHeatmap rows={rows} weekStartMs={weekStartMs} thisWeek={thisWeek} onSelectWeek={setWeekStartMs} />
+      <WeekHeatmap rows={rows} period={period} thisWeek={thisWeek} onSelect={setPeriod} />
 
       <div className="analytics-tiles">
         {TILES.map((tile) => (
           <div key={tile.key} className="analytics-tile" data-metric={tile.key} title={tile.title}>
             <span className="analytics-tile-label">{tile.label}</span>
-            <span className="analytics-tile-value">{tile.format(current[tile.key])}</span>
-            <span className="analytics-tile-prev">前週 {tile.format(previous[tile.key])}</span>
+            <span className="analytics-tile-value">{tile.format(current?.[tile.key])}</span>
+            <span className="analytics-tile-prev">
+              {oneWeek ? '前週' : '前の期間'} {tile.format(previous?.[tile.key])}
+            </span>
           </div>
         ))}
       </div>
@@ -403,26 +466,6 @@ export default function AnalyticsView({
         onOpenSession={setDetailTarget}
         dirColorOf={dirColorOf}
       />
-
-      <div className="analytics-period">
-        <div className="activity-segmented" role="group" aria-label="内訳の期間">
-          {[false, true].map((all) => (
-            <button
-              key={String(all)}
-              type="button"
-              className={`activity-segment${allTime === all ? ' active' : ''}`}
-              aria-pressed={allTime === all}
-              title={all ? '残っているログ全部で集計する' : '選んだ週だけで集計する'}
-              onClick={() => setAllTime(all)}
-            >
-              {all ? '全期間' : 'この週'}
-            </button>
-          ))}
-        </div>
-        <span className="analytics-count">
-          {allTime ? analytics && `${analytics.weeks[0].replaceAll('-', '/')} の週から` : formatWeekRange(weekStartMs)}
-        </span>
-      </div>
 
       <div className="analytics-blocks">
         <BarList
@@ -449,8 +492,8 @@ export default function AnalyticsView({
             rows={3}
             title="承認だけの返事"
             hint={APPROVAL_TITLE}
-            note={approvalSummary(period.approvalList, period.turns)}
-            items={approvalRows(period.approvalList)}
+            note={approvalSummary(current?.approvalList, current?.turns)}
+            items={approvalRows(current?.approvalList)}
             format={formatCount}
             empty={emptyText('承認だけの返事')}
           />
@@ -458,7 +501,7 @@ export default function AnalyticsView({
       </div>
 
       <section className="analytics-block">
-        <h3 title={`${STRETCH_TITLE}\n${allTime ? '長い順' : '新しい順'}`}>
+        <h3 title={`${STRETCH_TITLE}\n${periodDays(period) > 7 ? '長い順' : '新しい順'}`}>
           長く走れた指示（15 分以上）
           {longTurns.length > 0 && <span className="analytics-count"> {longTurns.length} 件</span>}
         </h3>

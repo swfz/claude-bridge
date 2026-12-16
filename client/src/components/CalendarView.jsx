@@ -15,6 +15,7 @@ import {
   formatBusy,
   formatDayHeader,
   formatHours,
+  formatWeekRange,
   phaseOf,
   phaseTotals,
   segmentTooltip,
@@ -108,6 +109,9 @@ export default function CalendarView({ data, loading, weekStartMs, onOpenSession
           <span className="activity-caret">{open ? '▾' : '▸'}</span>
           カレンダー
         </button>
+        <span className="cal-week" title="カレンダーは 1 週間ずつ。期間が 1 週間より長いときは最後の週を出す">
+          {formatWeekRange(weekStartMs)}
+        </span>
         <span className="cal-count">{loading && !current ? '集計中…' : `${sessions.length} セッション`}</span>
         {/* 未取得の間も同じ幅・高さで場所を取っておく（取得後に周りを押し動かさない） */}
         <span className="cal-busy-week" title={BUSY_TITLE}>

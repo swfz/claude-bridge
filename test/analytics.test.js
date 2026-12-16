@@ -178,7 +178,7 @@ describe('accumulateRecord: 承認だけの返事とスキル', () => {
 });
 
 describe('getAnalytics', () => {
-  it('週ごとにまとめ、追記分だけ足し、-p は分布に混ぜない', async () => {
+  it('日ごとにまとめ、追記分だけ足し、-p は分布に混ぜない', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
     const dir = join(root, 'projects');
     const project = join(dir, '-home-me-app');
@@ -202,18 +202,17 @@ describe('getAnalytics', () => {
 
     const options = { dir, cacheFile, activityCacheFile: join(root, 'activity.json'), now: BASE + 60 * MIN };
     const first = await getAnalytics(options);
-    // 一番古い記録の週から今週まで
-    assert.deepEqual(first.weeks, ['2026-11-09', '2026-11-16']);
+    assert.equal(first.from, '2026-11-11');
     const sessionOf = (data, id) => data.sessions.find((s) => s.sessionId === id);
     const main1 = sessionOf(first, 'sess-1');
     assert.deepEqual([main1.cwd, main1.projectDir, main1.headless], ['/home/me/app', '-home-me-app', false]);
-    const week = main1.weeks['2026-11-16'];
-    assert.deepEqual(week.stretches, [20 * MIN]);
+    const day = main1.days['2026-11-18'];
+    assert.deepEqual(day.stretches, [20 * MIN]);
     // 同じ PR は最初に出たセッションでだけ数える
     const headless = sessionOf(first, 'sess-2');
     assert.equal(headless.headless, true);
-    assert.equal(week.prs + headless.weeks['2026-11-16'].prs, 1);
-    assert.deepEqual(headless.weeks['2026-11-09'].stretches, [MIN]);
+    assert.equal(day.prs + headless.days['2026-11-18'].prs, 1);
+    assert.deepEqual(headless.days['2026-11-11'].stretches, [MIN]);
     assert.deepEqual(first.longTurns, [
       {
         sessionId: 'sess-1',
@@ -228,7 +227,7 @@ describe('getAnalytics', () => {
     assert.equal((await stat(cacheFile)).mode & 0o777, 0o600);
 
     // 書きかけの行は次回に回す
-    const stretches = async () => sessionOf(await getAnalytics(options), 'sess-1').weeks['2026-11-16'].stretches;
+    const stretches = async () => sessionOf(await getAnalytics(options), 'sess-1').days['2026-11-18'].stretches;
     const line = JSON.stringify(reply(25));
     await appendFile(main, line.slice(0, 20));
     assert.deepEqual(await stretches(), [20 * MIN]);
@@ -255,7 +254,7 @@ describe('getAnalytics', () => {
     delete Object.prototype[1];
     delete Object[1];
     assert.deepEqual(polluted, [false, false]);
-    assert.deepEqual(data.sessions[0].weeks['2026-11-16'].skills, { commit: [0, 1] });
+    assert.deepEqual(data.sessions[0].days['2026-11-18'].skills, { commit: [0, 1] });
   });
 
   it('サブエージェントのトークンと稼働は親のセッションに足す', async () => {
@@ -278,7 +277,7 @@ describe('getAnalytics', () => {
     assert.equal(data.sessions.length, 1);
     const [session] = data.sessions;
     assert.deepEqual([session.cwd, session.headless], ['/w/p', true]);
-    assert.deepEqual(session.weeks['2026-11-16'].models, { m: 10 });
-    assert.equal(session.weeks['2026-11-16'].activeMs, 3 * MIN);
+    assert.deepEqual(session.days['2026-11-18'].models, { m: 10 });
+    assert.equal(session.days['2026-11-18'].activeMs, 3 * MIN);
   });
 });

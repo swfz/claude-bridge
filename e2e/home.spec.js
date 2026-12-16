@@ -246,15 +246,15 @@ test.describe('ホーム画面', () => {
       approvals: [['merge', 120_000]],
       skills: { deliver: [1, 2] },
     });
-    const session = (sessionId, project, headless, week) => ({
+    const session = (sessionId, project, headless, day) => ({
       sessionId,
       projectDir: `-home-e2e-${project}`,
       cwd: `/home/e2e/${project}`,
       headless,
-      weeks: { '2026-08-10': week },
+      days: { '2026-08-10': day },
     });
     const old = session('y', 'old-project', false, cell([30], 36_000_000));
-    old.weeks = { '2026-01-05': { ...cell([30], 36_000_000), skills: { blog: [4, 0] } } };
+    old.days = { '2026-01-05': { ...cell([30], 36_000_000), skills: { blog: [4, 0] } } };
     await page.routeWebSocket(/.*/, (ws) => {
       const server = ws.connectToServer();
       server.onMessage((message) => {
@@ -262,7 +262,7 @@ test.describe('ホーム画面', () => {
         ws.send(
           JSON.stringify({
             type: 'analytics',
-            weeks: ['2026-01-05', '2026-08-03', '2026-08-10'],
+            from: '2026-01-05',
             sessions: [
               session('e2e-fixture-session-1', 'fixture-project', false, cell([1, 20], 3_600_000)),
               session('x', 'cron-project', true, cell([2, 2, 2], 7_200_000)),
@@ -282,11 +282,10 @@ test.describe('ホーム画面', () => {
     const launch = view.getByRole('group', { name: '起動のしかた' });
     const positions = () =>
       page.evaluate(() => {
+        globalThis.document.querySelector('.analytics-view').scrollTop = 0;
         const rectOf = (s) => globalThis.document.querySelector(s).getBoundingClientRect();
-        // クリックでスクロールしても比べられるよう、見出しからの距離で測る
-        const origin = rectOf('.analytics-header').top;
         return ['.analytics-slice', '.analytics-heat', '.analytics-tiles', '.cal-scroll', '.analytics-blocks'].map(
-          (s) => [s, rectOf(s).top - origin, rectOf(s).height],
+          (s) => [s, rectOf(s).top, rectOf(s).height],
         );
       });
 
@@ -298,8 +297,8 @@ test.describe('ホーム画面', () => {
     await expect(block('承認だけの返事')).toContainText('指示の 50.0% · 返すまで中央値 2.0分');
     await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('6');
 
-    // 下の内訳だけ全期間に切り替わり、上の数字と位置は変わらない
-    const period = view.getByRole('group', { name: '内訳の期間' });
+    // 一番上の期間を全期間にすると、数字と内訳が揃って変わり、位置は変わらない
+    const period = view.getByRole('group', { name: '期間', exact: true });
     await period.getByRole('button', { name: '全期間' }).click();
     await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText(['6', '4']);
     await expect(block('プロジェクト別の AI 稼働').locator('.analytics-bar-label')).toHaveText([
@@ -307,10 +306,33 @@ test.describe('ホーム画面', () => {
       'cron-project',
       'fixture-project',
     ]);
-    await expect(tile('turns')).toHaveText('2');
+    await expect(tile('turns')).toHaveText('3');
     expect(await positions()).toEqual(before);
-    await period.getByRole('button', { name: 'この週' }).click();
+    await expect(period.getByLabel('開始日')).toHaveValue('2026-01-05');
+    await expect(period.getByLabel('前の期間')).toBeDisabled();
+
+    // 日付を自由に指定できる。終わりが期間の外（8/10）なら 1 月の分だけになる
+    await period.getByLabel('終了日').fill('2026-01-31');
+    await expect(tile('turns')).toHaveText('1');
+    await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('4');
+    // 記録より前の日付は反映せず、離れると元に戻る
+    await period.getByLabel('終了日').fill('2025-12-31');
+    await expect(tile('turns')).toHaveText('1');
+    await period.getByLabel('終了日').blur();
+    await expect(period.getByLabel('終了日')).toHaveValue('2026-01-31');
+    await period.getByRole('button', { name: '今週' }).click();
+    // 終了日を開始日より前にすると、開始日も同じ日に動く。打ち直せば元の開始日に戻る
+    await period.getByLabel('終了日').fill('2026-08-05');
+    await expect(period.getByLabel('開始日')).toHaveValue('2026-08-05');
+    await period.getByLabel('終了日').fill('2026-08-12');
+    await expect(period.getByLabel('開始日')).toHaveValue('2026-08-10');
+    // ずらした先が今週を越えるなら進めない
+    await period.getByLabel('次の期間').click();
+    await expect(period.getByLabel('開始日')).toHaveValue('2026-08-13');
+    await expect(period.getByLabel('次の期間')).toBeDisabled();
+    await period.getByRole('button', { name: '今週' }).click();
     await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('6');
+    expect(await positions()).toEqual(before);
 
     await launch.getByRole('button', { name: 'claude -p' }).click();
     await expect(tile('turns')).toHaveText('3');
@@ -357,7 +379,9 @@ test.describe('ホーム画面', () => {
     await expect(longTurns.last()).toHaveClass(/selected/);
     await longTurns.nth(10).click();
     await expect(longTurns.nth(10)).toHaveClass(/selected/);
-    await expect(activity.locator('.analytics-range')).toContainText('2026/8/3');
+    await expect(activity.getByLabel('開始日')).toHaveValue('2026-08-03');
+    await expect(activity.getByLabel('終了日')).toHaveValue('2026-08-09');
+    await expect(activity.locator('.cal-week')).toContainText('2026/8/3');
     await longTurns.last().click();
 
     // カレンダーは畳めて、リロードしても畳んだまま
@@ -379,7 +403,7 @@ test.describe('ホーム画面', () => {
     await expect(activity.locator('.cal-legend')).toContainText('fixture-project');
 
     // 前の週には fixture の活動が無い
-    await activity.getByRole('button', { name: '前の週' }).click();
+    await activity.getByRole('button', { name: '前の期間' }).click();
     await expect(activity.locator('.cal-count')).toHaveText('0 セッション');
     await activity.getByRole('button', { name: '今週', exact: true }).click();
     await expect(segment).toHaveCount(1);
