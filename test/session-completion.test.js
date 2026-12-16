@@ -602,6 +602,13 @@ describe('getGitState', () => {
 });
 
 describe('hasGitPush の細部', () => {
+  it('グローバルオプション付きも拾い、オプションが大量に並ぶ行でも遅くならない', () => {
+    assert.equal(hasGitPush('git -C /repo -c user.name=x --no-pager push'), true);
+    const started = performance.now();
+    assert.equal(hasGitPush(`git ${'-a '.repeat(2000)}x`), false);
+    assert.ok(performance.now() - started < 1000);
+  });
+
   it('区切りの直後・空白なしでも git push を拾う', () => {
     assert.equal(hasGitPush('make||git push'), true);
     assert.equal(hasGitPush('make&&git push'), true);

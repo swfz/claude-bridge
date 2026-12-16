@@ -46,8 +46,9 @@ export function parseCommitSubjects(command) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const heredoc = line.match(/<<-?\s*['"]?(\w+)['"]?/);
-    // コマンドの先頭か、&& ; | の直後にある git commit だけを数える（コメントや文字列は除く）
-    const isCommit = /(?:^|&&|\|\||[;|(])\s*git\s+(?:-\S+\s+(?:\S+\s+)?)*commit\b/.test(line);
+    // コマンドの先頭か、&& ; | の直後にある git commit だけを数える（コメントや文字列は除く）。
+    // オプションの値は - で始まらないものに限る（- も許すと区切り方が何通りもでき、一致しない行で指数的に遅くなる）
+    const isCommit = /(?:^|&&|\|\||[;|(])\s*git\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*commit\b/.test(line);
     if (!isCommit) {
       if (heredoc) i = skipHeredoc(i, heredoc[1]);
       continue;
