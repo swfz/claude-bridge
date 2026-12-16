@@ -236,6 +236,28 @@ describe('getAnalytics', () => {
     assert.deepEqual(await stretches(), [25 * MIN, MIN]);
   });
 
+  it('__proto__ や constructor という名前のスキルで prototype を書き換えない', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
+    const dir = join(root, 'projects');
+    await mkdir(join(dir, '-p'), { recursive: true });
+    const names = ['__proto__', 'constructor', 'commit'];
+    await writeFile(
+      join(dir, '-p', 'sess-1.jsonl'),
+      jsonl([prompt(0), ...names.map((skill, i) => call(1, `s${i}`, 'Skill', { skill }))]),
+    );
+    const data = await getAnalytics({
+      dir,
+      cacheFile: join(root, 'c.json'),
+      activityCacheFile: join(root, 'a.json'),
+      now: BASE + 60 * MIN,
+    });
+    const polluted = [Object.hasOwn(Object.prototype, 1), Object.hasOwn(Object, 1)];
+    delete Object.prototype[1];
+    delete Object[1];
+    assert.deepEqual(polluted, [false, false]);
+    assert.deepEqual(data.sessions[0].weeks['2026-11-16'].skills, { commit: [0, 1] });
+  });
+
   it('サブエージェントのトークンと稼働は親のセッションに足す', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
     const dir = join(root, 'projects');

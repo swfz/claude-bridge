@@ -334,6 +334,8 @@ function summarize(dir, files, activeSessions, now, weekCount) {
       });
     }
     for (const [ms, name, byHuman] of entry.skills) {
+      // __proto__ や constructor という名前だと、下の ||= が全オブジェクト共通の prototype を書き換える
+      if (name in Object.prototype) continue;
       const cell = cellOf(session, weekOf(ms));
       if (!cell) continue;
       const counts = (cell.skills[name] ||= [0, 0]);
