@@ -46,6 +46,13 @@ describe('parseCommitSubjects', () => {
     assert.deepEqual(parseCommitSubjects("git add . && git commit -q -m 'feat: 足す'"), ['feat: 足す']);
   });
 
+  it('グローバルオプション付きも拾い、オプションが大量に並ぶ行でも遅くならない', () => {
+    assert.deepEqual(parseCommitSubjects('git -C /repo -c user.name=x --no-pager commit -m "fix: a"'), ['fix: a']);
+    const started = performance.now();
+    assert.deepEqual(parseCommitSubjects(`git ${'-a '.repeat(2000)}x`), []);
+    assert.ok(performance.now() - started < 1000);
+  });
+
   it('reads the first line of a heredoc message', () => {
     const command = "git commit -q -F - <<'EOF'\n\nfeat(client): カレンダー\n\n本文\nEOF";
     assert.deepEqual(parseCommitSubjects(command), ['feat(client): カレンダー']);

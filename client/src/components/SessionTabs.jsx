@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  TbChartBar,
   TbChevronDown,
   TbEye,
   TbFolder,
@@ -105,6 +106,7 @@ export default function SessionTabs({
   groupColors,
   activeSessionId,
   homeActive,
+  analyticsActive,
   attentionIds,
   sensitiveIds,
   starredIds,
@@ -112,6 +114,7 @@ export default function SessionTabs({
   contextBySession,
   shareMode,
   onHome,
+  onAnalytics,
   onSelect,
   onKill,
   onRestart,
@@ -301,6 +304,15 @@ export default function SessionTabs({
         title="ホーム（起動中セッション一覧）"
       >
         {collapsed ? '⌂' : '⌂ Home'}
+      </button>
+      <button
+        className={`tab-analytics ${analyticsActive ? 'active' : ''}`}
+        onClick={onAnalytics}
+        title="Analytics（稼働の振り返り）"
+        aria-label="Analytics"
+      >
+        <TbChartBar aria-hidden="true" />
+        {!collapsed && ' Analytics'}
       </button>
       <button className="tab-new" onClick={onNew} title="新しいセッション">
         {collapsed ? '＋' : '＋ 新しいセッション'}

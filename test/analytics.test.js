@@ -1,0 +1,184 @@
+import { describe, it } from 'vitest';
+import assert from 'node:assert/strict';
+import { appendFile, mkdir, mkdtemp, stat, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { LONG_TURN_MS, MAX_GAP_MS, accumulateRecord, emptyEntry, getAnalytics } from '../server/analytics.js';
+
+const MIN = 60 * 1000;
+// 週の途中（水曜の正午・ローカル）を基準にする
+const BASE = new Date(2026, 10, 18, 12, 0, 0).getTime();
+const at = (min) => new Date(BASE + min * MIN).toISOString();
+const jsonl = (records) => records.map((r) => JSON.stringify(r)).join('\n') + '\n';
+
+const prompt = (min, text = 'やって') => ({
+  type: 'user',
+  timestamp: at(min),
+  message: { role: 'user', content: text },
+});
+const reply = (min, extra = {}) => ({
+  type: 'assistant',
+  timestamp: at(min),
+  message: { role: 'assistant', content: [{ type: 'text', text: 'はい' }], ...extra },
+});
+const call = (min, id, name, input = {}) => reply(min, { content: [{ type: 'tool_use', id, name, input }] });
+const result = (min, id, extra = {}, block = {}) => ({
+  type: 'user',
+  timestamp: at(min),
+  message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok', ...block }] },
+  ...extra,
+});
+const ended = (min) => ({ type: 'system', subtype: 'turn_duration', timestamp: at(min) });
+
+function run(records, options) {
+  const entry = emptyEntry();
+  for (const record of records) accumulateRecord(record, entry, options);
+  return entry;
+}
+const activeMin = (records) => run(records).open.active / MIN;
+
+describe('accumulateRecord: 連続稼働時間', () => {
+  it('指示から最後の動きまでを足し、次の指示で確定する', () => {
+    const entry = run([prompt(0), reply(2), call(3, 'a', 'Bash'), result(8, 'a'), ended(8), prompt(30)]);
+    assert.deepEqual(entry.turns, [[BASE, 8 * MIN, '']]);
+    assert.equal(entry.open.start, BASE + 30 * MIN);
+  });
+
+  it('応答の無い指示（/clear など）は数えない', () => {
+    assert.deepEqual(run([prompt(0), prompt(5)]).turns, []);
+  });
+
+  it('質問への回答待ちと、人の許可を待ったツールは除く', () => {
+    assert.equal(activeMin([prompt(0), call(1, 'q', 'AskUserQuestion'), result(9, 'q'), reply(10)]), 2);
+    const approved = { permissionDecision: { decision: 'accept', source: 'user_temporary' } };
+    assert.equal(activeMin([prompt(0), call(1, 'b', 'Bash'), result(9, 'b', approved), reply(10)]), 2);
+    const auto = { permissionDecision: { decision: 'accept', source: 'config' } };
+    assert.equal(activeMin([prompt(0), call(1, 'b', 'Bash'), result(9, 'b', auto), reply(10)]), 10);
+  });
+
+  it('間隔は 10 分まで。サブエージェントを待っている間は上限をかけない', () => {
+    assert.equal(activeMin([prompt(0), call(0, 'b', 'Bash'), result(120, 'b')]), MAX_GAP_MS / MIN);
+    assert.equal(activeMin([prompt(0), call(0, 'g', 'Agent'), result(120, 'g')]), 120);
+  });
+
+  it('ターンの終了後は、サブエージェントの報告で起きたときだけ間隔を足す', () => {
+    const peer = { origin: { kind: 'peer', handback: true, name: 'Explore' }, isMeta: true };
+    const report = { ...prompt(40, '<agent-message from="x">済</agent-message>'), ...peer };
+    assert.equal(activeMin([prompt(0), reply(1), ended(1), report, reply(41)]), 41);
+    const note = (usage) => ({
+      ...prompt(
+        40,
+        `<task-notification>\n<task-id>x</task-id>\n<status>completed</status>\n<summary>s</summary>\n${usage}</task-notification>`,
+      ),
+      origin: { kind: 'task-notification' },
+    });
+    const usage = '<usage><subagent_tokens>10</subagent_tokens></usage>\n';
+    assert.equal(activeMin([prompt(0), reply(1), ended(1), note(usage), reply(41)]), 41);
+    // シェルの終了で起きた分は数えない
+    assert.equal(activeMin([prompt(0), reply(1), ended(1), note(''), reply(41)]), 2);
+  });
+
+  it('turn_duration が無くても、言い終えた応答の後の待ちは足さない', () => {
+    const done = (min, id) => reply(min, { id, stop_reason: 'end_turn' });
+    const note = {
+      ...prompt(40, '<task-notification>\n<task-id>x</task-id>\n<summary>s</summary>\n</task-notification>'),
+      origin: { kind: 'task-notification' },
+    };
+    assert.equal(activeMin([prompt(0), done(1, 'm1'), note, done(41, 'm2')]), 2);
+    // 同じ応答が複数行に分かれていても、行の間は稼働に数える
+    assert.equal(activeMin([prompt(0), done(1, 'm1'), done(3, 'm1'), note, done(41, 'm2')]), 4);
+  });
+
+  it('指示の文面は 15 分以上走ったものだけ残す', () => {
+    const long = [prompt(0, '長い作業'), call(0, 'g', 'Agent'), result(LONG_TURN_MS / MIN, 'g'), prompt(60)];
+    assert.equal(run(long).turns[0][2], '長い作業');
+    assert.equal(run([prompt(0, '短い作業'), reply(14), prompt(60)]).turns[0][2], '');
+  });
+
+  it('/branch の複製とサブエージェントの先頭の指示は数えない', () => {
+    const copied = [prompt(0), reply(1)].map((r) => ({ ...r, forkedFrom: { sessionId: 'x' } }));
+    assert.equal(run(copied).open, null);
+    assert.equal(run([prompt(0), reply(1)], { sub: true }).open, null);
+  });
+});
+
+describe('accumulateRecord: トークンとコミット', () => {
+  const usage = { input_tokens: 1, output_tokens: 2, cache_creation_input_tokens: 3, cache_read_input_tokens: 4 };
+
+  it('同じ応答の行は 1 回だけ数え、advisor は別に持つ', () => {
+    const withAdvisor = {
+      ...usage,
+      iterations: [
+        { type: 'message', ...usage },
+        { type: 'advisor_message', model: 'adv', input_tokens: 5 },
+      ],
+    };
+    const row = { ...reply(0, { id: 'm1', model: 'claude-x', usage: withAdvisor }), requestId: 'r1' };
+    const entry = run([row, row]);
+    assert.deepEqual(Object.values(entry.tokens), [{ 'claude-x': 10, 'adv|advisor': 5 }]);
+    assert.deepEqual(run([reply(0, { model: '<synthetic>', usage })]).tokens, {});
+  });
+
+  it('成功した git commit だけを数える', () => {
+    const commit = { command: 'git commit -m "feat: a"' };
+    assert.equal(run([call(0, 'c', 'Bash', commit), result(1, 'c')]).commits.length, 1);
+    assert.equal(run([call(0, 'c', 'Bash', commit), result(1, 'c', {}, { is_error: true })]).commits.length, 0);
+  });
+});
+
+describe('getAnalytics', () => {
+  it('週ごとにまとめ、追記分だけ足し、-p は分布に混ぜない', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
+    const dir = join(root, 'projects');
+    const project = join(dir, '-home-me-app');
+    await mkdir(project, { recursive: true });
+    const cacheFile = join(root, 'cache.json');
+    const pr = { type: 'pr-link', prUrl: 'https://github.com/a/b/pull/1', timestamp: at(3) };
+    const main = join(project, 'sess-1.jsonl');
+    await writeFile(
+      main,
+      jsonl([
+        { ...prompt(0, '任せた'), entrypoint: 'cli', cwd: '/home/me/app' },
+        call(0, 'g', 'Agent'),
+        result(20, 'g'),
+        pr,
+      ]),
+    );
+    await writeFile(
+      join(project, 'sess-2.jsonl'),
+      jsonl([{ ...prompt(0), entrypoint: 'sdk-cli' }, reply(1), pr, prompt(-60 * 24 * 7), reply(-60 * 24 * 7 + 1)]),
+    );
+
+    const options = { dir, cacheFile, now: BASE + 60 * MIN };
+    const first = await getAnalytics(options);
+    assert.equal(first.weeks.length, 12);
+    const week = first.weeks.at(-1);
+    assert.equal(week.from, '2026-11-16');
+    assert.deepEqual(week.buckets, [0, 0, 0, 1, 0]);
+    assert.equal(week.longTurns, 1);
+    assert.equal(week.medianMs, 20 * MIN);
+    assert.equal(week.headlessTurns, 1);
+    assert.equal(week.prs, 1);
+    assert.equal(first.weeks.at(-2).headlessTurns, 1);
+    assert.deepEqual(first.longTurns, [
+      {
+        sessionId: 'sess-1',
+        projectDir: '-home-me-app',
+        cwd: '/home/me/app',
+        startMs: BASE,
+        activeMs: 20 * MIN,
+        prompt: '任せた',
+      },
+    ]);
+    assert.equal((await stat(cacheFile)).mode & 0o777, 0o600);
+
+    // 書きかけの行は次回に回す
+    const line = JSON.stringify(reply(25));
+    await appendFile(main, line.slice(0, 20));
+    assert.equal((await getAnalytics(options)).weeks.at(-1).medianMs, 20 * MIN);
+    await appendFile(main, `${line.slice(20)}\n${JSON.stringify(prompt(30))}\n${JSON.stringify(reply(31))}\n`);
+    const last = (await getAnalytics(options)).weeks.at(-1);
+    assert.deepEqual(last.buckets, [0, 1, 0, 1, 0]);
+    assert.equal(last.medianMs, 13 * MIN);
+  });
+});

@@ -352,10 +352,10 @@ describe('barWidthFor / periodEquals', () => {
 });
 
 describe('normalizeActivityView / normalizeGranularity', () => {
-  it('has four views and three bar granularities', () => {
+  it('has three views and three bar granularities', () => {
     assert.deepEqual(
       ACTIVITY_VIEWS.map((v) => v.label),
-      ['草', '棒', '曜日', 'カレンダー'],
+      ['草', '棒', '曜日'],
     );
     assert.deepEqual(
       BAR_GRANULARITIES.map((g) => g.label),
@@ -370,7 +370,7 @@ describe('normalizeActivityView / normalizeGranularity', () => {
   });
 
   it('keeps current views and falls back to heatmap', () => {
-    assert.deepEqual(normalizeActivityView('calendar'), { view: 'calendar', granularity: null });
+    assert.deepEqual(normalizeActivityView('calendar'), { view: 'heatmap', granularity: null });
     assert.deepEqual(normalizeActivityView('bars'), { view: 'bars', granularity: null });
     assert.deepEqual(normalizeActivityView(null), { view: 'heatmap', granularity: null });
     assert.deepEqual(normalizeActivityView('bogus'), { view: 'heatmap', granularity: null });
@@ -608,13 +608,12 @@ describe('view and granularity tables', () => {
   it('keys each view and explains it in the title', () => {
     assert.deepEqual(
       ACTIVITY_VIEWS.map((v) => v.key),
-      ['heatmap', 'bars', 'weekday', 'calendar'],
+      ['heatmap', 'bars', 'weekday'],
     );
     const titles = Object.fromEntries(ACTIVITY_VIEWS.map((v) => [v.key, v.title]));
     assert.match(titles.heatmap, /1 列 = 1 週/);
     assert.match(titles.bars, /1 本 = 1 日 \/ 1 週 \/ 1 月/);
     assert.match(titles.weekday, /曜日ごとの合計/);
-    assert.match(titles.calendar, /時刻 × 曜日/);
     assert.equal(normalizeActivityView('heatmap').view, 'heatmap');
     assert.equal(normalizeActivityView('weekday').view, 'weekday');
   });

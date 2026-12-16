@@ -32,7 +32,8 @@
 }
 
 /* ホームは常に最上段に固定 */
-.tab-home {
+.tab-home,
+.tab-analytics {
   background: none;
   border: 0.5px solid transparent;
   color: var(--text-secondary);
@@ -46,15 +47,21 @@
   width: 100%;
 }
 
-.tab-home:hover {
+.tab-home:hover,
+.tab-analytics:hover {
   background: var(--tab-hover-bg);
 }
 
-.tab-home.active {
+.tab-home.active,
+.tab-analytics.active {
   background: var(--tab-selected-bg);
   border-color: var(--border);
   color: var(--text-primary);
   font-weight: 500;
+}
+
+.tab-analytics svg {
+  vertical-align: -2px;
 }
 
 .tab-new {
@@ -749,6 +756,7 @@
 }
 
 .session-tabs.collapsed .tab-home,
+.session-tabs.collapsed .tab-analytics,
 .session-tabs.collapsed .tab-new {
   width: 36px;
   padding: 6px 0;

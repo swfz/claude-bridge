@@ -38,8 +38,9 @@ const editsReader = createIncrementalReader({
   },
 });
 
-// コマンドの先頭か、&& || ; | ( の直後にある `git [グローバルオプション] push`
-const GIT_PUSH_RE = /(?:^|&&|\|\||[;|(])\s*git\s+(?:-\S+\s+(?:\S+\s+)?)*push(?![\w-])/g;
+// コマンドの先頭か、&& || ; | ( の直後にある `git [グローバルオプション] push`。
+// オプションの値は - で始まらないものに限る（理由は session-turns.js の parseCommitSubjects と同じ）
+const GIT_PUSH_RE = /(?:^|&&|\|\||[;|(])\s*git\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*push(?![\w-])/g;
 // push の引数の範囲（次のコマンド区切りまで）
 const NEXT_COMMAND_RE = /&&|\|\||[;|)]/;
 

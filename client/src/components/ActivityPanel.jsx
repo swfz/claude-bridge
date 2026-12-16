@@ -32,8 +32,6 @@ import {
   weekdayTotals,
   weeklyOutlier,
 } from '../utils/heatmap.js';
-import { shiftWeek, startOfWeek } from '../utils/calendar.js';
-import CalendarView from './CalendarView.jsx';
 import './ActivityPanel.css';
 
 const METRIC_KEY = 'homeHeatmapMetric';
@@ -272,42 +270,16 @@ function Sparkline({ values }) {
 // ホーム画面の活動パネル。日別の活動量（メッセージ数 / トークン数 / AI 稼働時間）を
 // 草・棒（日別 / 週別 / 月別）・曜日別で見せる。集計はサーバー側で、ここは描くだけ。
 // 棒・升目のクリックは「その期間」を選ぶ操作で、選んだ期間は下の一覧の絞り込みに使う。
-// 「カレンダー」だけは別データ（10 分枠の集計）で、表示する週はこのパネルが持ち、
-// 週が変わるたびに onRequestCalendar で取りに行く。
 // 見た目は「既定値は出さない、例外だけ目立たせる」: 色は濃淡（量）と、今週が突出したときの警告色だけ。
 // 凡例・最大値はツールチップへ逃がし、選択中のトグルは中立色の背景で示す。
-export default function ActivityPanel({
-  data,
-  loading,
-  onRefresh,
-  selectedPeriod,
-  onSelectPeriod,
-  calendar,
-  calendarLoading,
-  onRequestCalendar,
-  onOpenSession,
-  dirColorOf,
-}) {
+export default function ActivityPanel({ data, loading, onRefresh, selectedPeriod, onSelectPeriod }) {
   const [metric, setMetric] = useState(() => normalizeMetric(readStorage(METRIC_KEY)));
   const [stacked, setStacked] = useState(() => readStorage(STACKED_KEY) === 'true');
   const [initial] = useState(loadInitialView);
   const [view, setView] = useState(initial.view);
   const [granularity, setGranularity] = useState(initial.granularity);
   const [open, setOpen] = useState(() => readStorage(OPEN_KEY) !== 'false');
-  // 表示中の週（月曜 0:00 のローカル時刻 ms）。その場限りなので保存しない
-  const [weekStartMs, setWeekStartMs] = useState(() => startOfWeek(Date.now()));
   const scrollRef = useRef(null);
-  const isCalendar = view === 'calendar';
-
-  useEffect(() => {
-    if (!open || !isCalendar) return;
-    onRequestCalendar?.({ fromMs: weekStartMs, toMs: shiftWeek(weekStartMs, 1) });
-  }, [open, isCalendar, weekStartMs, onRequestCalendar]);
-
-  const handleRefresh = () => {
-    onRefresh?.();
-    if (isCalendar) onRequestCalendar?.({ fromMs: weekStartMs, toMs: shiftWeek(weekStartMs, 1) });
-  };
 
   useEffect(() => writeStorage(METRIC_KEY, metric), [metric]);
   useEffect(() => writeStorage(VIEW_KEY, view), [view]);
@@ -319,7 +291,7 @@ export default function ActivityPanel({
   const days = useMemo(() => data?.days || [], [data]);
   const total = data?.total;
   // 草と棒のビューは横に長いので最新（右端）が見える位置から始める。曜日別は幅に収まる
-  const scrolls = view !== 'weekday' && !isCalendar;
+  const scrolls = view !== 'weekday';
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -328,7 +300,6 @@ export default function ActivityPanel({
 
   const outlier = useMemo(() => weeklyOutlier(days, metric), [days, metric]);
   const sparkValues = useMemo(() => recentValues(days, metric), [days, metric]);
-  const busy = isCalendar ? calendarLoading : loading;
   // 「並べる」は棒ビューでだけ効く。他のビューでは最後に選んだ単一指標のまま
   const showStacked = view === 'bars' && stacked;
   const selectMetric = (key) => {
@@ -368,12 +339,12 @@ export default function ActivityPanel({
             </span>
           )
         )}
-        {outlier && !isCalendar && (
+        {outlier && (
           <span className="activity-outlier" title={outlierTooltip(outlier, metric)}>
             {outlierText(outlier)}
           </span>
         )}
-        {open && !isCalendar && days.length > 0 && (
+        {open && days.length > 0 && (
           <span
             className="activity-info"
             title={legendTooltip({ view, metric, granularity, days, stacked })}
@@ -412,21 +383,19 @@ export default function ActivityPanel({
                 </button>
               </div>
             )}
-            {/* カレンダーは指標の切り替えを使わない。「並べる」中は単一指標を選ぶと解除する */}
-            {!isCalendar && (
-              <div className="activity-segmented small" role="group" aria-label="指標">
-                {HEAT_METRICS.map((m) => (
-                  <button
-                    key={m.key}
-                    className={`activity-segment ${!showStacked && metric === m.key ? 'active' : ''}`}
-                    onClick={() => selectMetric(m.key)}
-                    title={m.key === 'activeMs' ? ACTIVE_TIME_TITLE : undefined}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            )}
+            {/* 「並べる」中は単一指標を選ぶと解除する */}
+            <div className="activity-segmented small" role="group" aria-label="指標">
+              {HEAT_METRICS.map((m) => (
+                <button
+                  key={m.key}
+                  className={`activity-segment ${!showStacked && metric === m.key ? 'active' : ''}`}
+                  onClick={() => selectMetric(m.key)}
+                  title={m.key === 'activeMs' ? ACTIVE_TIME_TITLE : undefined}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
             <div className="activity-segmented" role="group" aria-label="表示">
               {ACTIVITY_VIEWS.map((v) => (
                 <button
@@ -440,10 +409,10 @@ export default function ActivityPanel({
               ))}
             </div>
             <button
-              className={`activity-refresh ${busy ? 'busy' : ''}`}
-              onClick={handleRefresh}
-              disabled={busy}
-              title={busy ? '集計中…' : fetchedAtLabel(data?.generatedAt)}
+              className={`activity-refresh ${loading ? 'busy' : ''}`}
+              onClick={onRefresh}
+              disabled={loading}
+              title={loading ? '集計中…' : fetchedAtLabel(data?.generatedAt)}
               aria-label="集計し直す"
             >
               <TbRefresh />
@@ -454,16 +423,7 @@ export default function ActivityPanel({
 
       {open && (
         <div className="activity-body">
-          {isCalendar ? (
-            <CalendarView
-              data={calendar}
-              loading={calendarLoading}
-              weekStartMs={weekStartMs}
-              onChangeWeek={setWeekStartMs}
-              onOpenSession={onOpenSession}
-              dirColorOf={dirColorOf}
-            />
-          ) : loading && days.length === 0 ? (
+          {loading && days.length === 0 ? (
             <div className="activity-loading">初回は全セッションを走査するので少し時間がかかります…</div>
           ) : (
             <div className={`activity-viewport ${scrolls ? 'scrolls' : ''}`} ref={scrollRef}>

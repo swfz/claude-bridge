@@ -1,0 +1,357 @@
+import { createReadStream, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs';
+import { basename, dirname, join, relative, sep } from 'path';
+import { CLAUDE_PROJECTS_DIR, extractTextContent, injectedSenderOf, parseTaskNotifications } from './jsonl-utils.js';
+import { collectJsonlFiles, localDateKey } from './activity-heatmap.js';
+import { parseCommitSubjects, turnPrompt } from './session-turns.js';
+import { DATA_DIR } from './storage.js';
+
+// Analytics 画面の集計。「1 回の指示で Claude がどれだけ走れたか」（連続稼働時間）を軸に、
+// 週ごとの成果（PR・コミット）とモデル別のトークンを JSONL から出す。
+//
+// activity-heatmap.js と同じくファイル単位でキャッシュして追記分だけ読み足すが、キャッシュは分ける
+// （あちらの版を上げると全ファイルの再走査になる。こちらは表示する期間に更新のあったファイルしか読まない）。
+
+// 2: turn_duration の無いターンも end_turn で終わったとみなす
+const CACHE_VERSION = 2;
+const CACHE_FILE = join(DATA_DIR, 'analytics.json');
+export const ANALYTICS_WEEKS = 12;
+// 「長く任せられた」とみなす連続稼働時間
+export const LONG_TURN_MS = 15 * 60 * 1000;
+// 連続稼働時間の分布の区切り（未満）。最後の区分は上限なし
+export const STRETCH_BOUNDS_MS = [1, 5, 15, 60].map((m) => m * 60 * 1000);
+// レコードの間隔を稼働とみなす上限。Bash の上限（10 分）に合わせる。PC のスリープや、判定の記録の無い
+// 古いログの許可待ちで膨らむのを防ぐ。前景のサブエージェントを待っている間は長くて当然なので上限をかけない
+export const MAX_GAP_MS = 10 * 60 * 1000;
+const LONG_TURNS_MAX = 300;
+const PROMPT_MAX = 120;
+const MAX_PENDING_TOOLS = 200;
+// 人の回答を待つツール。待ち時間は稼働に数えない
+const WAIT_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
+const AGENT_TOOLS = new Set(['Agent', 'Task']);
+// JSON.parse する行を絞る（添付や api-request の行は大きいのに使わない）
+const LINE_MARKERS = ['"type":"assistant"', '"type":"user"', '"type":"system"', '"type":"pr-link"'];
+
+export function emptyEntry() {
+  return {
+    offset: 0,
+    cwd: null,
+    headless: null,
+    // 確定した指示: [開始 ms, 連続稼働 ms, 指示の冒頭（長いものだけ）]
+    turns: [],
+    // 進行中の指示: { start, active, last, ended, responded, prompt }
+    open: null,
+    // 結果待ちのツール: id -> { wait, agent, commits }
+    tools: {},
+    // 日付 -> モデル -> トークン。advisor の分は「<モデル>|advisor」
+    tokens: {},
+    lastUsageKey: null,
+    commits: [],
+    prs: {},
+  };
+}
+
+function closeTurn(entry) {
+  const turn = toTurn(entry.open);
+  if (turn) entry.turns.push(turn);
+  entry.open = null;
+}
+
+// 応答の無かった指示（/clear など）は数えない。指示の文面は一覧に出す長いものだけ残す
+function toTurn(open) {
+  if (!open?.responded) return null;
+  return [open.start, open.active, open.active >= LONG_TURN_MS ? open.prompt : ''];
+}
+
+// ターンが終わった後に Claude を起こしたのがサブエージェントの報告なら、その間も任せた作業は進んでいた。
+// シェルの終了・スケジュールなどで起きたときは、動いていたとは限らないので数えない
+function isSubagentReport(record) {
+  const kind = injectedSenderOf(record)?.kind;
+  if (kind === 'subagent') return true;
+  if (kind !== 'task-notification') return false;
+  return (parseTaskNotifications(extractTextContent(record.message)) || []).some((task) => task.tokens !== null);
+}
+
+// 直前のレコードからこのレコードまでの間隔を、進行中の指示の稼働に足す
+function advance(entry, ms, record, results) {
+  const { open } = entry;
+  const gap = Math.max(0, ms - open.last);
+  open.last += gap;
+  // 同じ応答の続きの行（1 つの応答はブロックごとに複数行に分かれる）は、終了後の待ちではない
+  const sameReply = record.type === 'assistant' && !!record.message?.id && record.message.id === open.lastReplyId;
+  open.lastReplyId = record.type === 'assistant' ? record.message?.id : null;
+  if (open.ended && !sameReply) {
+    open.ended = false;
+    if (isSubagentReport(record)) open.active += gap;
+    return;
+  }
+  // 人の回答・許可を待っていた間隔
+  const waited =
+    results.some((tool) => tool.wait) || String(record.permissionDecision?.source || '').startsWith('user');
+  if (waited) return;
+  const agentRunning = Object.values(entry.tools).some((tool) => tool.agent);
+  open.active += agentRunning ? gap : Math.min(gap, MAX_GAP_MS);
+}
+
+function addTokens(entry, date, model, usage) {
+  const total =
+    (usage.input_tokens || 0) +
+    (usage.output_tokens || 0) +
+    (usage.cache_creation_input_tokens || 0) +
+    (usage.cache_read_input_tokens || 0);
+  if (!total) return;
+  const day = (entry.tokens[date] ||= {});
+  day[model] = (day[model] || 0) + total;
+}
+
+function countUsage(entry, record, ms) {
+  const { usage, model, id } = record.message || {};
+  if (!usage || !model || model === '<synthetic>') return;
+  // 1 つの応答は content ブロックごとに複数行へ分かれ、同じ usage が書かれる
+  const key = id ? `${id}:${record.requestId || ''}` : null;
+  if (key && key === entry.lastUsageKey) return;
+  entry.lastUsageKey = key;
+  const date = localDateKey(new Date(ms));
+  addTokens(entry, date, model, usage);
+  // advisor の分は最上位の usage に含まれず、iterations にだけ書かれる
+  for (const iteration of usage.iterations || []) {
+    if (iteration?.type === 'advisor_message') addTokens(entry, date, `${iteration.model || '?'}|advisor`, iteration);
+  }
+}
+
+function rememberTool(entry, block) {
+  const commits = block.name === 'Bash' ? parseCommitSubjects(block.input?.command).length : 0;
+  entry.tools[block.id] = { wait: WAIT_TOOLS.has(block.name), agent: AGENT_TOOLS.has(block.name), commits };
+  const ids = Object.keys(entry.tools);
+  if (ids.length > MAX_PENDING_TOOLS) delete entry.tools[ids[0]];
+}
+
+// 1 レコードを集計に足す。sub はサブエージェントの JSONL（先頭の指示は親が渡したタスクなので数えない）
+export function accumulateRecord(record, entry, { sub = false } = {}) {
+  // /branch が複製した行は元のセッションで数える
+  if (!record || record.forkedFrom) return;
+  if (entry.headless === null && record.entrypoint) entry.headless = String(record.entrypoint).startsWith('sdk');
+  if (!entry.cwd && record.cwd) entry.cwd = record.cwd;
+  const ms = Date.parse(record.timestamp);
+  if (Number.isNaN(ms)) return;
+
+  if (record.type === 'pr-link') {
+    if (record.prUrl) entry.prs[record.prUrl] = Math.min(entry.prs[record.prUrl] ?? ms, ms);
+    return;
+  }
+  if (record.type === 'system') {
+    if (record.subtype === 'turn_duration' && entry.open) entry.open.ended = true;
+    return;
+  }
+  const content = Array.isArray(record.message?.content) ? record.message.content : [];
+  if (record.type === 'assistant') {
+    if (!sub && entry.open) {
+      advance(entry, ms, record, []);
+      entry.open.responded = true;
+      // turn_duration が書かれないターンもあるので、応答が言い終えていれば終わったとみなす
+      if (record.message?.stop_reason === 'end_turn') entry.open.ended = true;
+    }
+    for (const block of content) if (block?.type === 'tool_use' && block.id) rememberTool(entry, block);
+    countUsage(entry, record, ms);
+    return;
+  }
+  if (record.type !== 'user') return;
+
+  const prompt = sub ? '' : turnPrompt(record);
+  if (prompt) {
+    closeTurn(entry);
+    entry.open = {
+      start: ms,
+      active: 0,
+      last: ms,
+      ended: false,
+      responded: false,
+      prompt: prompt.slice(0, PROMPT_MAX),
+    };
+    return;
+  }
+  const results = [];
+  for (const block of content) {
+    const tool = block?.type === 'tool_result' ? entry.tools[block.tool_use_id] : null;
+    if (!tool) continue;
+    results.push(tool);
+    if (!block.is_error) for (let i = 0; i < tool.commits; i++) entry.commits.push(ms);
+  }
+  if (!sub && entry.open) advance(entry, ms, record, results);
+  // 待っていたツールを外すのは間隔を数えた後（数える間は「サブエージェント待ち」の判定に要る）
+  for (const block of content) if (block?.type === 'tool_result') delete entry.tools[block.tool_use_id];
+}
+
+// offset 以降の完全な行だけを読む。戻り値は次回の開始位置
+async function scanFrom(path, entry, options) {
+  let offset = entry.offset;
+  let pending = Buffer.alloc(0);
+  for await (const chunk of createReadStream(path, { start: offset })) {
+    pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+    let start = 0;
+    let index;
+    while ((index = pending.indexOf(0x0a, start)) !== -1) {
+      const line = pending.toString('utf-8', start, index);
+      start = index + 1;
+      if (!LINE_MARKERS.some((marker) => line.includes(marker))) continue;
+      let record;
+      try {
+        record = JSON.parse(line);
+      } catch {
+        continue; // 壊れた行は飛ばす
+      }
+      accumulateRecord(record, entry, options);
+    }
+    offset += start;
+    pending = pending.subarray(start);
+  }
+  return offset;
+}
+
+function loadCache(cacheFile) {
+  try {
+    const cache = JSON.parse(readFileSync(cacheFile, 'utf-8'));
+    if (cache?.version === CACHE_VERSION && cache.files) return cache.files;
+  } catch {
+    // 無い・壊れているときは作り直す
+  }
+  return {};
+}
+
+// 長い指示の冒頭を含むので、本人だけが読めるようにする
+function saveCache(cacheFile, files) {
+  try {
+    mkdirSync(dirname(cacheFile), { recursive: true });
+    const tmp = `${cacheFile}.tmp`;
+    writeFileSync(tmp, JSON.stringify({ version: CACHE_VERSION, files }), { mode: 0o600 });
+    renameSync(tmp, cacheFile);
+  } catch (err) {
+    // キャッシュが無くても次回また走査すれば出せる
+    console.error('[analytics] failed to save cache:', err?.message || err);
+  }
+}
+
+function weekStart(ms) {
+  const date = new Date(ms);
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return date;
+}
+
+// 今週を末尾にした週（月曜始まり）の並び
+function buildWeeks(now, count) {
+  return Array.from({ length: count }, (_, i) => {
+    const date = weekStart(now);
+    date.setDate(date.getDate() - (count - 1 - i) * 7);
+    return {
+      from: localDateKey(date),
+      fromMs: date.getTime(),
+      turns: 0,
+      longTurns: 0,
+      medianMs: null,
+      buckets: new Array(STRETCH_BOUNDS_MS.length + 1).fill(0),
+      headlessTurns: 0,
+      commits: 0,
+      prs: 0,
+      models: {},
+    };
+  });
+}
+
+const bucketOf = (ms) => {
+  const index = STRETCH_BOUNDS_MS.findIndex((bound) => ms < bound);
+  return index === -1 ? STRETCH_BOUNDS_MS.length : index;
+};
+
+function median(values) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+function summarize(dir, files, now, weekCount) {
+  const weeks = buildWeeks(now, weekCount);
+  const weekOf = (ms) => weeks.findLast((week) => ms >= week.fromMs);
+  const weekByKey = new Map(weeks.map((week) => [week.from, week]));
+  const stretches = new Map(weeks.map((week) => [week, []]));
+  const longTurns = [];
+  const prs = {};
+
+  for (const [path, entry] of Object.entries(files)) {
+    const [projectDir] = relative(dir, path).split(sep);
+    const sessionId = basename(path, '.jsonl');
+    const open = toTurn(entry.open);
+    for (const [start, active, prompt] of open ? [...entry.turns, open] : entry.turns) {
+      const week = weekOf(start);
+      if (!week) continue;
+      // claude -p は人が間に入らないので、分布には混ぜず件数だけ出す
+      if (entry.headless) {
+        week.headlessTurns += 1;
+        continue;
+      }
+      week.turns += 1;
+      week.buckets[bucketOf(active)] += 1;
+      stretches.get(week).push(active);
+      if (active < LONG_TURN_MS) continue;
+      week.longTurns += 1;
+      longTurns.push({ sessionId, projectDir, cwd: entry.cwd, startMs: start, activeMs: active, prompt });
+    }
+    for (const ms of entry.commits) {
+      const week = weekOf(ms);
+      if (week) week.commits += 1;
+    }
+    for (const [url, ms] of Object.entries(entry.prs)) prs[url] = Math.min(prs[url] ?? ms, ms);
+    for (const [date, models] of Object.entries(entry.tokens)) {
+      const week = weekByKey.get(localDateKey(weekStart(new Date(`${date}T00:00:00`))));
+      if (!week) continue;
+      for (const [model, tokens] of Object.entries(models)) week.models[model] = (week.models[model] || 0) + tokens;
+    }
+  }
+  // 同じ PR は複数のセッションに出るので、最初に出た週に 1 回だけ数える
+  for (const ms of Object.values(prs)) {
+    const week = weekOf(ms);
+    if (week) week.prs += 1;
+  }
+  for (const [week, values] of stretches) week.medianMs = median(values);
+  longTurns.sort((a, b) => b.startMs - a.startMs);
+  return { weeks, longTurns: longTurns.slice(0, LONG_TURNS_MAX) };
+}
+
+async function refresh({ dir, cacheFile, now, weeks }) {
+  const cached = loadCache(cacheFile);
+  const files = {};
+  const sinceMs = buildWeeks(now, weeks)[0].fromMs;
+  for (const file of collectJsonlFiles(dir)) {
+    if (file.mtimeMs < sinceMs) continue;
+    let entry = cached[file.path];
+    // 縮んでいたら別物なので先頭から読み直す
+    if (!entry || entry.offset > file.size) entry = emptyEntry();
+    if (entry.offset < file.size) {
+      try {
+        entry.offset = await scanFrom(file.path, entry, { sub: file.path.includes(`${sep}subagents${sep}`) });
+      } catch {
+        // 途中まで足した集計を残すと次回二重に数えるので、捨てて次回先頭から読む
+        continue;
+      }
+    }
+    files[file.path] = entry;
+  }
+  saveCache(cacheFile, files);
+  return files;
+}
+
+let inflight = null;
+
+export async function getAnalytics({
+  dir = CLAUDE_PROJECTS_DIR,
+  cacheFile = CACHE_FILE,
+  now = Date.now(),
+  weeks = ANALYTICS_WEEKS,
+} = {}) {
+  // 同時に来た要求は 1 回の走査を共有する
+  inflight ||= refresh({ dir, cacheFile, now, weeks }).finally(() => {
+    inflight = null;
+  });
+  const files = await inflight;
+  return { ...summarize(dir, files, now, weeks), generatedAt: new Date(now).toISOString() };
+}

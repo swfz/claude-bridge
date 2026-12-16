@@ -33,6 +33,7 @@ import {
 } from '../utils/completionState.js';
 import { parseCwd } from '../utils/cwdLabel.js';
 import { filterBySearch, collectProjects, filterByProject, rankProjects } from '../utils/sessionSearch.js';
+import { openSessionTarget } from '../utils/openSession.js';
 import ActivityPanel from './ActivityPanel.jsx';
 import SessionDetailDrawer from './SessionDetailDrawer.jsx';
 import HomeArtifactChips from './HomeArtifactChips.jsx';
@@ -227,9 +228,6 @@ export default function HomeView({
   heatmap,
   heatmapLoading,
   onRefreshHeatmap,
-  calendar,
-  calendarLoading,
-  onRequestCalendar,
   sessionTurns,
   onRequestSessionTurns,
   recentExchanges,
@@ -345,25 +343,16 @@ export default function HomeView({
     else openReadonly(r);
   };
 
-  // カレンダーの帯・セッション詳細の「開く」。カードと同じく「開いていればそのタブ / tmux ペインが
-  // あれば接続 / 無ければ閲覧」の順で開く（起動中かどうかは running_sessions で引く）
+  // セッション詳細の「開く」
   const openSession = (target) => {
     setDetailTarget(null);
-    const openTab = (sessions || []).find((t) => t.alive && t.claudeSessionId === target.sessionId);
-    if (openTab) return onSelectTab(openTab.id);
-    const running = (runningSessions || []).find((r) => r.sessionId === target.sessionId);
-    if (running?.paneId) return openTmux({ ...running, title: running.title || target.title });
-    openReadonly({ sessionId: target.sessionId, title: target.title, cwd: target.cwd, projectDir: target.projectDir });
+    openSessionTarget(target, { sessions, runningSessions, onSelectTab, onAttachTmux, onOpenReadonly });
   };
 
-  // カードの「詳細」・行の「詳細」・カレンダーの帯から、セッション詳細のパネルを開く
+  // カードの「詳細」・行の「詳細」から、セッション詳細のパネルを開く
   const openDetail = (s) =>
     setDetailTarget({ sessionId: s.sessionId, projectDir: s.projectDir, title: s.title || tabName(s), cwd: s.cwd });
   const closeDetail = useCallback(() => setDetailTarget(null), []);
-
-  // 共有モードではセンシティブ指定のセッションを帯にも出さない（タイトル・パスが見えるため）
-  const calendarData =
-    shareMode && calendar ? { ...calendar, sessions: splitSensitive(calendar.sessions, sensitive).visible } : calendar;
 
   // 直近の行の「タブで開いている」印（更新時刻の代わりに出す）
   const openLabel = (openTab) => {
@@ -381,11 +370,6 @@ export default function HomeView({
         onRefresh={onRefreshHeatmap}
         selectedPeriod={recentPeriod}
         onSelectPeriod={onChangeRecentPeriod}
-        calendar={calendarData}
-        calendarLoading={calendarLoading}
-        onRequestCalendar={onRequestCalendar}
-        onOpenSession={openDetail}
-        dirColorOf={dirColorOf}
       />
 
       <div className="home-header">
@@ -849,7 +833,8 @@ export default function HomeView({
           <HiddenNote count={hiddenOtherTabs.length} />
         </div>
       )}
-      {detailTarget && (
+      {/* 開いたまま共有モードにしたときも、センシティブ指定のものは隠す */}
+      {detailTarget && !(shareMode && isSensitive(sensitive, detailTarget.sessionId)) && (
         <SessionDetailDrawer
           target={detailTarget}
           data={sessionTurns}
