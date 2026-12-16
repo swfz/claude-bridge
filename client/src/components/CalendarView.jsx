@@ -15,12 +15,9 @@ import {
   formatBusy,
   formatDayHeader,
   formatHours,
-  formatWeekRange,
   phaseOf,
   phaseTotals,
   segmentTooltip,
-  shiftWeek,
-  startOfWeek,
 } from '../utils/calendar.js';
 import './CalendarView.css';
 
@@ -38,20 +35,12 @@ function loadColorMode() {
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const pct = (ms) => `${(ms / DAY_MS) * 100}%`;
 
-// 週間カレンダー。縦軸が時刻、横軸が曜日で、セッションの活動区間を帯で並べる。
+// 週間カレンダー（Analytics 画面）。表示する週は親が持つ。縦軸が時刻、横軸が曜日で、セッションの活動区間を帯で並べる。
 // 帯は 20 分以上の空きで切れるので、止まっていた区間は空白として見える。
 // 帯の左端は 10 分枠ごとの発言量の濃淡。重なったセッションは横に並べる（並行作業）。
 // 色はプロジェクトごと（サイドバーのディレクトリ色 = dirColorOf と同じ。グループが無ければ中立色）か、
 // 10 分枠ごとの「調査 / 実装 / 対話」かを切り替えられる。
-export default function CalendarView({
-  data,
-  loading,
-  weekStartMs,
-  onChangeWeek,
-  onOpenSession,
-  dirColorOf,
-  now = Date.now(),
-}) {
+export default function CalendarView({ data, loading, weekStartMs, onOpenSession, dirColorOf, now = Date.now() }) {
   const scrollRef = useRef(null);
   const scrolledWeekRef = useRef(null);
   const [colorMode, setColorMode] = useState(loadColorMode);
@@ -93,26 +82,9 @@ export default function CalendarView({
     el.scrollTop = (offset / DAY_MS) * el.scrollHeight;
   }, [current, days, weekStartMs]);
 
-  const thisWeek = startOfWeek(now);
-
   return (
     <div className="cal">
       <div className="cal-toolbar">
-        <button className="cal-nav" onClick={() => onChangeWeek(thisWeek)} disabled={weekStartMs === thisWeek}>
-          今週
-        </button>
-        <button className="cal-nav" onClick={() => onChangeWeek(shiftWeek(weekStartMs, -1))} title="前の週">
-          ◀
-        </button>
-        <button
-          className="cal-nav"
-          onClick={() => onChangeWeek(shiftWeek(weekStartMs, 1))}
-          disabled={weekStartMs >= thisWeek}
-          title="次の週"
-        >
-          ▶
-        </button>
-        <span className="cal-range">{formatWeekRange(weekStartMs)}</span>
         <span className="cal-count">{loading && !current ? '集計中…' : `${sessions.length} セッション`}</span>
         {/* 未取得の間も同じ幅・高さで場所を取っておく（取得後に周りを押し動かさない） */}
         <span className="cal-busy-week" title={BUSY_TITLE}>
@@ -147,19 +119,18 @@ export default function CalendarView({
           ))}
         </div>
       ) : (
-        legend.length > 0 && (
-          <div className="cal-legend">
-            {legend.map((item) => (
-              <span key={item.project} className="cal-legend-item">
-                <span
-                  className={`cal-swatch dir${item.color ? '' : ' none'}`}
-                  style={item.color ? { background: item.color } : undefined}
-                />
-                {item.project} {item.count}
-              </span>
-            ))}
-          </div>
-        )
+        /* 未取得の間も 1 行分の高さを確保する（届いたときに下を押し動かさない） */
+        <div className="cal-legend">
+          {legend.map((item) => (
+            <span key={item.project} className="cal-legend-item">
+              <span
+                className={`cal-swatch dir${item.color ? '' : ' none'}`}
+                style={item.color ? { background: item.color } : undefined}
+              />
+              {item.project} {item.count}
+            </span>
+          ))}
+        </div>
       )}
 
       <div className="cal-head">

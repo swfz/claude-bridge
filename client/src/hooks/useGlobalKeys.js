@@ -16,7 +16,7 @@ function scrollContainer() {
     document.querySelector('.drawer-overlay .drawer-body') ||
     document.querySelector('.diff-drawer-overlay .diff-drawer-body') ||
     document.querySelector('.chat-view') ||
-    document.querySelector('.home-view')
+    document.querySelector('.home-view, .analytics-view')
   );
 }
 

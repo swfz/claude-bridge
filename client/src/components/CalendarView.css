@@ -67,10 +67,14 @@
   color: var(--text-primary);
 }
 
+/* 週ごとに項目数が変わっても下を動かさないよう 1 行に固定し、溢れたら横スクロールにする */
 .cal-legend {
   display: flex;
-  flex-wrap: wrap;
   gap: 4px 12px;
+  height: 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
   margin-bottom: 6px;
   font-size: 11px;
   color: var(--text-secondary);

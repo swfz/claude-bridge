@@ -85,7 +85,7 @@ const GLOBAL_HINTS = [
 ];
 
 function detectMode() {
-  if (document.querySelector('.home-view')) return { key: 'home', hints: GLOBAL_HINTS };
+  if (document.querySelector('.home-view, .analytics-view')) return { key: 'home', hints: GLOBAL_HINTS };
 
   const active = document.activeElement;
   const inPreviewInput = Boolean(active?.classList?.contains('review-pane-input'));

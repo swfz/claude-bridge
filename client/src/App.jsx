@@ -41,6 +41,7 @@ import PreviewDrawer from './components/PreviewDrawer.jsx';
 import PreviewPip, { isDocumentPipSupported, openPreviewPipWindow } from './components/PreviewPip.jsx';
 import FileExplorer from './components/FileExplorer.jsx';
 import HomeView from './components/HomeView.jsx';
+import AnalyticsView from './components/AnalyticsView.jsx';
 import TopBar from './components/TopBar.jsx';
 import { loadStarred, saveStarred, toggleStarred } from './utils/starredSessions.js';
 import { applyTabOrder, loadTabOrder, moveTab, saveTabOrder } from './utils/tabOrder.js';
@@ -122,6 +123,19 @@ export default function App() {
   // ホーム画面（起動中の Claude セッション一覧）。タブとは独立した表示モードで、
   // activeSessionId は保持したまま切り替える（Home ⇄ 作業中タブを行き来できる）。
   const [showHome, setShowHome] = useState(() => localStorage.getItem('showHome') !== 'false');
+  // showHome の間に出す画面。'home' か 'analytics'（どちらもセッションの画面ではない全体の画面なので showHome に相乗りする）
+  const [homePage, setHomePage] = useState(() =>
+    localStorage.getItem('homePage') === 'analytics' ? 'analytics' : 'home',
+  );
+  const showAnalytics = showHome && homePage === 'analytics';
+  const goHome = useCallback(() => {
+    setHomePage('home');
+    setShowHome(true);
+  }, []);
+  const goAnalytics = useCallback(() => {
+    setHomePage('analytics');
+    setShowHome(true);
+  }, []);
   // ターン完了時のデスクトップ通知（Notification API）の ON/OFF。localStorage で記憶。
   const [notifyEnabled, setNotifyEnabled] = useState(() => localStorage.getItem('desktopNotify') === 'true');
   // サーバーが返す「今このマシンで起動中の Claude セッション」。null = 未取得
@@ -141,6 +155,9 @@ export default function App() {
   const [heatmap, setHeatmap] = useState(null);
   const [heatmapLoading, setHeatmapLoading] = useState(false);
   const [calendar, setCalendar] = useState(null);
+  // Analytics 画面の集計。null = 未取得
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
   // ホームの「セッション詳細」に出すターン詳細（開いている 1 件分だけ持つ）
   const [sessionTurns, setSessionTurns] = useState(null);
   // ホームの行の「直近のやりとり」。{[sessionId]: {exchanges, error, updatedAt}}。エントリが無い＝読み込み中
@@ -747,11 +764,19 @@ export default function App() {
     });
   }, [on]);
 
+  useEffect(() => {
+    return on('analytics', (msg) => {
+      setAnalytics({ weeks: msg.weeks || [], longTurns: msg.longTurns || [], generatedAt: msg.generatedAt });
+      setAnalyticsLoading(false);
+    });
+  }, [on]);
+
   // 集計に失敗しても loading を出しっぱなしにしない
   useEffect(() => {
     return on('home_error', () => {
       setHeatmapLoading(false);
       setCalendarLoading(false);
+      setAnalyticsLoading(false);
     });
   }, [on]);
 
@@ -1036,7 +1061,7 @@ export default function App() {
   // 直近セッションは JSONL 全走査になるので、ホームを開いた時と日数・期間の変更時だけ取る。
   // starred は「期間外でも一覧に含める対象」としてサーバーに渡す
   useEffect(() => {
-    if (!showHome || !connected) return;
+    if (!showHome || showAnalytics || !connected) return;
     send({
       type: 'list_recent_sessions',
       days: recentDays,
@@ -1044,7 +1069,7 @@ export default function App() {
       includeHeadless,
       ...(recentPeriod ? { period: { from: recentPeriod.from, to: recentPeriod.to } } : {}),
     });
-  }, [showHome, connected, recentDays, recentPeriod, includeHeadless, send]);
+  }, [showHome, showAnalytics, connected, recentDays, recentPeriod, includeHeadless, send]);
 
   // 活動ヒートマップも JSONL 由来なので、ホームを開いた時と「更新」時だけ取る。
   // サーバー側はファイル単位のキャッシュを持つので 2 回目以降は差分だけ読む
@@ -1056,7 +1081,7 @@ export default function App() {
   useEffect(() => {
     if (!showHome || !connected) return;
     requestHeatmap();
-  }, [showHome, connected, requestHeatmap]);
+  }, [showHome, homePage, connected, requestHeatmap]);
 
   // セッション詳細は JSONL を全文読むので、パネルを開いたときだけ取る（ポーリングしない）
   const requestSessionTurns = useCallback(
@@ -1094,7 +1119,14 @@ export default function App() {
     if (!connected) recentPendingRef.current.clear();
   }, [connected]);
 
-  // 週間カレンダーは活動パネルが「表示中の週」を持ち、週が変わるたびに呼ぶ
+  // Analytics の集計は画面を開いたときと「更新」だけ取る（サーバーはファイル単位のキャッシュの差分だけ読む）
+  const requestAnalytics = useCallback(() => {
+    if (!connected) return;
+    setAnalyticsLoading(true);
+    send({ type: 'get_analytics' });
+  }, [send, connected]);
+
+  // 週間カレンダーは Analytics 画面が「表示中の週」を持ち、週が変わるたびに呼ぶ
   const requestCalendar = useCallback(
     ({ fromMs, toMs }) => {
       if (!connected) return;
@@ -1139,13 +1171,17 @@ export default function App() {
     if (!shareMode || showHome) return;
     const active = sessions.find((s) => s.id === activeSessionId);
     if (active?.claudeSessionId && sensitiveIds.has(active.claudeSessionId)) {
-      setShowHome(true);
+      goHome();
     }
-  }, [shareMode, showHome, sensitiveIds, sessions, activeSessionId]);
+  }, [shareMode, showHome, sensitiveIds, sessions, activeSessionId, goHome]);
 
   useEffect(() => {
     localStorage.setItem('showHome', String(showHome));
   }, [showHome]);
+
+  useEffect(() => {
+    localStorage.setItem('homePage', homePage);
+  }, [homePage]);
 
   useEffect(() => {
     localStorage.setItem('desktopNotify', String(notifyEnabled));
@@ -1646,7 +1682,7 @@ export default function App() {
     tabs: keyboardTabIds,
     activeId: showHome ? null : activeSessionId,
     onSelectTab: handleSwitchSession,
-    onHome: () => setShowHome(true),
+    onHome: goHome,
     onToggleShareMode: handleToggleShareMode,
   });
 
@@ -2093,7 +2129,7 @@ export default function App() {
           onClick={() => {
             // window を作れない失敗（tmux 未インストール等）は home_error としてホームのバナーにしか出ないのでホームへ移る。
             // window ができれば session_opened で新しい tmux タブ（起動中の表示）に切り替わる
-            setShowHome(true);
+            goHome();
             handleResumeInTmux({
               claudeSessionId: activeSession.claudeSessionId,
               name: activeSession.name,
@@ -2185,14 +2221,16 @@ export default function App() {
             groupActions={tabGroupActions}
             groupColors={tabGroupState.colors}
             activeSessionId={showHome ? null : activeSessionId}
-            homeActive={showHome}
+            homeActive={showHome && !showAnalytics}
+            analyticsActive={showAnalytics}
+            onAnalytics={goAnalytics}
             attentionIds={attentionIds}
             sensitiveIds={sensitiveIds}
             starredIds={starredIds}
             pipSessionId={pipPreview?.sessionId ?? pipDiff?.sessionId}
             contextBySession={contextBySession}
             shareMode={shareMode}
-            onHome={() => setShowHome(true)}
+            onHome={goHome}
             onSelect={handleSwitchSession}
             onKill={handleKillSession}
             onRestart={handleRestartSession}
@@ -2217,7 +2255,31 @@ export default function App() {
               {/* 推論中の行・タスクのチップ列・選択肢カード・入力欄は本文の列（ファイラ・右パネルの間）の直下に置く。
                 ファイラや右パネルは画面の下端まで伸び、開くとその幅だけ本文の列が縮む */}
               <main className={`app-main${showHome ? '' : ' with-bottom'}`}>
-                {showHome ? (
+                {showAnalytics ? (
+                  <AnalyticsView
+                    analytics={analytics}
+                    analyticsLoading={analyticsLoading}
+                    onRequestAnalytics={requestAnalytics}
+                    heatmap={heatmap}
+                    heatmapLoading={heatmapLoading}
+                    onRefreshHeatmap={requestHeatmap}
+                    calendar={calendar}
+                    calendarLoading={calendarLoading}
+                    onRequestCalendar={requestCalendar}
+                    sessionTurns={sessionTurns}
+                    onRequestSessionTurns={requestSessionTurns}
+                    sessions={sessions}
+                    runningSessions={runningSessions}
+                    sensitive={sensitiveSessions}
+                    shareMode={shareMode}
+                    onSelectTab={handleSwitchSession}
+                    onAttachTmux={handleAttachTmux}
+                    onOpenReadonly={handleOpenReadonly}
+                    dirColorOf={dirColorOfCwd}
+                    error={homeError}
+                    onDismissError={() => setHomeError(null)}
+                  />
+                ) : showHome ? (
                   <HomeView
                     dirColorOf={dirColorOfCwd}
                     runningSessions={runningSessions}
@@ -2240,9 +2302,6 @@ export default function App() {
                     heatmap={heatmap}
                     heatmapLoading={heatmapLoading}
                     onRefreshHeatmap={requestHeatmap}
-                    calendar={calendar}
-                    calendarLoading={calendarLoading}
-                    onRequestCalendar={requestCalendar}
                     sessionTurns={sessionTurns}
                     onRequestSessionTurns={requestSessionTurns}
                     recentExchanges={recentExchanges}

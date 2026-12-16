@@ -24,7 +24,6 @@ export const ACTIVITY_VIEWS = [
   { key: 'heatmap', label: '草', title: '1 列 = 1 週。日ごとの濃淡で 1 年を俯瞰する' },
   { key: 'bars', label: '棒', title: '1 本 = 1 日 / 1 週 / 1 月。量の差を高さで正確に読む' },
   { key: 'weekday', label: '曜日', title: '曜日ごとの合計。週の中でどこに偏っているか' },
-  { key: 'calendar', label: 'カレンダー', title: '1 週間の時刻 × 曜日に、セッションの活動区間を帯で並べる' },
 ];
 
 export const BAR_GRANULARITIES = [

@@ -209,17 +209,17 @@ test.describe('ホーム画面', () => {
   });
 
   // 帯のクリックは readonly セッションを開く（サーバーにセッションが残る）ので、このファイルの最後に置く
-  test('カレンダービューで fixture の活動が帯として出て、クリックで詳細から閲覧が開く', async ({ page }) => {
+  test('Analytics のカレンダーで fixture の活動が帯として出て、クリックで詳細から閲覧が開く', async ({ page }) => {
     // fixture は 2026-08-10 の活動。どの TZ でもその週が「今週」になる時刻に固定する
     await page.clock.setFixedTime(new Date('2026-08-10T09:30:00.000Z'));
     await page.goto('/');
 
-    const activity = page.locator('.activity');
-    await activity.getByRole('button', { name: 'カレンダー' }).click();
+    await expect(page.locator('.activity').getByRole('button', { name: 'カレンダー' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Analytics' }).click();
+    const activity = page.locator('.analytics-view');
 
-    // 1 週間 = 7 列。メトリック切替はカレンダーでは出さない
+    // 1 週間 = 7 列
     await expect(activity.locator('.cal-day')).toHaveCount(7);
-    await expect(activity.getByRole('button', { name: 'トークン' })).toHaveCount(0);
 
     const segment = activity.locator(`.cal-seg[title*="${FIXTURE_TITLE}"]`);
     await expect(segment).toHaveCount(1, { timeout: 30_000 });
@@ -229,9 +229,9 @@ test.describe('ホーム画面', () => {
     await expect(activity.locator('.cal-legend')).toContainText('fixture-project');
 
     // 前の週には fixture の活動が無い
-    await activity.getByRole('button', { name: '◀' }).click();
+    await activity.getByRole('button', { name: '前の週' }).click();
     await expect(activity.locator('.cal-count')).toHaveText('0 セッション');
-    await activity.getByRole('button', { name: '今週' }).click();
+    await activity.getByRole('button', { name: '今週', exact: true }).click();
     await expect(segment).toHaveCount(1);
 
     // 色分けを「調査 / 実装」に切り替えると、帯の中が 10 分枠ごとに塗られ凡例が時間の内訳になる
@@ -241,7 +241,7 @@ test.describe('ホーム画面', () => {
     await expect(activity.locator('.cal-legend')).toContainText('調査');
     await expect(activity.locator('.cal-legend')).toContainText('実装');
     await expect(activity.locator('.cal-legend')).toContainText('対話');
-    await activity.getByRole('button', { name: 'プロジェクト' }).click();
+    await activity.getByRole('button', { name: 'プロジェクト', exact: true }).click();
     await expect(activity.locator('.cal-legend')).toContainText('fixture-project');
 
     // 帯のクリックはまずセッション詳細（ターン詳細）を出し、「開く」でセッションへ移る

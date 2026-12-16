@@ -81,6 +81,7 @@ import {
   listActiveSessionIds,
   warmActivityCache,
 } from './activity-heatmap.js';
+import { getAnalytics } from './analytics.js';
 import { isSensitivePath } from './sensitive-paths.js';
 import {
   AttachmentError,
@@ -2078,6 +2079,18 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      case 'get_analytics': {
+        // Analytics 画面。ファイル単位のキャッシュを持ち、追記分だけ読む（analytics.js）
+        getAnalytics()
+          .then((analytics) => {
+            ws.send(JSON.stringify({ type: 'analytics', ...analytics }));
+          })
+          .catch((err) => {
+            ws.send(JSON.stringify({ type: 'home_error', message: `Analytics の集計に失敗しました: ${err.message}` }));
+          });
+        break;
+      }
+
       case 'get_session_turns': {
         // ホームの「セッション詳細」。JSONL を全文読むので、パネルを開いたときだけ呼ばれる。
         // パスはクライアントから受け取らず、検証した projectDir と sessionId から組み立てる
@@ -2596,7 +2609,9 @@ restoreOpenTabs().then(() => {
             `[activity-heatmap] warmed ${scannedFiles}/${fileCount} files in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
           );
         })
-        .catch((err) => console.error('[activity-heatmap] warm-up failed:', err?.message || err));
+        .catch((err) => console.error('[activity-heatmap] warm-up failed:', err?.message || err))
+        .then(() => getAnalytics())
+        .catch((err) => console.error('[analytics] warm-up failed:', err?.message || err));
     });
   });
 });

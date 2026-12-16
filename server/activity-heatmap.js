@@ -113,7 +113,7 @@ function countTools(content, slot) {
 // 本体（<projectDir>/<sessionId>.jsonl）に加えサブエージェント
 // （<projectDir>/<sessionId>/subagents/agent-*.jsonl）も対象にする。
 // サブエージェントの発話は本体側には書かれないので二重計上にはならない。
-function collectJsonlFiles(dir) {
+export function collectJsonlFiles(dir) {
   const files = [];
   const walk = (path) => {
     let entries;
@@ -141,7 +141,7 @@ function collectJsonlFiles(dir) {
 }
 
 // ローカルタイムの YYYY-MM-DD（草は「自分の1日」で切りたいので UTC ではない）
-function localDateKey(date) {
+export function localDateKey(date) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
