@@ -143,46 +143,208 @@ describe('Session.start', () => {
   });
 });
 
+// /btw のオーバーレイ（Claude Code v2.1.347 の画面を縮めたもの）を PTY の出力として流す
+const BTW_OUTPUT = [
+  '● 2です。',
+  '',
+  '▔'.repeat(40),
+  '  /btw 今日の天気の話題を一言で',
+  '',
+  '    分かりません。',
+  '',
+  '  tab to browse · c to copy · x to clear history · esc to close',
+].join('\r\n');
+
+// Escape（\x1b）が書かれたら画面を描き直してオーバーレイを消す（closeAfter 回目で消す。0 なら消さない）
+function closeOnEscape(proc, { closeAfter = 1 } = {}) {
+  const orig = proc.write.bind(proc);
+  let escapes = 0;
+  proc.write = (data) => {
+    orig(data);
+    if (data === '\x1b') {
+      escapes++;
+      if (closeAfter > 0 && escapes >= closeAfter) proc.dataHandler('\x1b[2J\x1b[H● 2です。\r\n\r\n❯ ');
+    }
+  };
+}
+
 describe('Session.write', () => {
-  it('末尾の改行は本文と分け、確定用の Enter を 120ms 遅らせて送る', () => {
+  it('末尾の改行は本文と分け、確定用の Enter を 120ms 遅らせて送る', async () => {
     vi.useFakeTimers();
     const { s, proc } = startedSession();
-    s.write('hello\n');
+    const done = s.write('hello\n');
+    await vi.advanceTimersByTimeAsync(0);
     assert.deepEqual(proc.writes, ['hello']);
-    vi.advanceTimersByTime(119);
+    await vi.advanceTimersByTimeAsync(119);
     assert.deepEqual(proc.writes, ['hello']);
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
     assert.deepEqual(proc.writes, ['hello', '\r']);
+    await done;
   });
 
-  it('本文中の改行は \\r に変換し、末尾の連続した改行は Enter 1 回にまとめる', () => {
-    vi.useFakeTimers();
+  it('本文中の改行は \\r に変換し、末尾の連続した改行は Enter 1 回にまとめる', async () => {
     const { s, proc } = startedSession();
-    s.write('a\nb\n\n');
-    vi.runAllTimers();
+    await s.write('a\nb\n\n');
     assert.deepEqual(proc.writes, ['a\rb', '\r']);
   });
 
-  it('改行で終わらない本文はそのまま 1 回で送り、Enter は足さない', () => {
-    vi.useFakeTimers();
+  it('改行で終わらない本文はそのまま 1 回で送り、Enter は足さない', async () => {
     const { s, proc } = startedSession();
-    s.write('x\ny');
-    vi.runAllTimers();
+    await s.write('x\ny');
     assert.deepEqual(proc.writes, ['x\ry']);
   });
 
-  it('Enter を送る前に終了していたら何も送らない', () => {
+  it('続けて呼んだ write は、前の Enter を送り終えてから次の本文を送る', async () => {
+    const { s, proc } = startedSession();
+    s.write('a\n');
+    await s.write('b\n');
+    assert.deepEqual(proc.writes, ['a', '\r', 'b', '\r']);
+  });
+
+  it('Enter を送る前に終了していたら何も送らない', async () => {
     vi.useFakeTimers();
     const { s, proc } = startedSession();
-    s.write('hi\n');
+    const done = s.write('hi\n');
+    await vi.advanceTimersByTimeAsync(0);
     proc.exitHandler({ exitCode: 0 });
-    vi.runAllTimers();
+    await vi.advanceTimersByTimeAsync(200);
+    await done;
     assert.deepEqual(proc.writes, ['hi']);
   });
 
-  it('起動前は何もしない', () => {
+  it('起動前は何もしない', async () => {
     const s = new Session({ id: 'x', name: 'n', cwd: '/' });
-    assert.doesNotThrow(() => s.write('hi\n'));
+    await s.write('hi\n');
+  });
+
+  it('/btw のオーバーレイが開いていれば Escape で閉じ、300ms 待って閉じたのを確かめてから本文を送る', async () => {
+    vi.useFakeTimers();
+    const { s, proc } = startedSession();
+    proc.dataHandler(BTW_OUTPUT);
+    closeOnEscape(proc);
+    const done = s.write('hi\n');
+    await vi.advanceTimersByTimeAsync(0);
+    assert.deepEqual(proc.writes, ['\x1b']);
+    await vi.advanceTimersByTimeAsync(299);
+    assert.deepEqual(proc.writes, ['\x1b']);
+    // 300ms 後に画面を読み直し（ヘッドレス端末の反映待ちの分だけ少し後）、閉じていれば本文を送る
+    await vi.advanceTimersByTimeAsync(10);
+    assert.deepEqual(proc.writes, ['\x1b', 'hi']);
+    await vi.advanceTimersByTimeAsync(120);
+    await done;
+    assert.deepEqual(proc.writes, ['\x1b', 'hi', '\r']);
+  });
+
+  it('続けて来た write は、閉じた後の画面を見るので Escape を重ねない', async () => {
+    vi.useFakeTimers();
+    const { s, proc } = startedSession();
+    proc.dataHandler(BTW_OUTPUT);
+    closeOnEscape(proc);
+    const first = s.write('a');
+    const second = s.write('b');
+    await vi.advanceTimersByTimeAsync(1_000);
+    await Promise.all([first, second]);
+    assert.deepEqual(proc.writes, ['\x1b', 'a', 'b']);
+  });
+
+  it('Escape の後も閉じなければ、猶予が明けてからもう一度だけ Escape を送り、それでも閉じなければ本文を送らない', async () => {
+    vi.useFakeTimers();
+    const { s, proc } = startedSession();
+    proc.dataHandler(BTW_OUTPUT);
+    closeOnEscape(proc, { closeAfter: 0 });
+    const done = s.write('fix\n');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await done;
+    assert.deepEqual(proc.writes, ['\x1b', '\x1b']);
+  });
+
+  it('1 回目の Escape で閉じなくても、2 回目で閉じれば本文を送る', async () => {
+    vi.useFakeTimers();
+    const { s, proc } = startedSession();
+    proc.dataHandler(BTW_OUTPUT);
+    closeOnEscape(proc, { closeAfter: 2 });
+    const done = s.write('ok');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await done;
+    assert.deepEqual(proc.writes, ['\x1b', '\x1b', 'ok']);
+  });
+
+  it('オーバーレイが開いていなければ Escape は送らない', async () => {
+    const { s, proc } = startedSession();
+    proc.dataHandler('❯ こんにちは\r\n\r\n● 2です。');
+    await s.write('x');
+    assert.deepEqual(proc.writes, ['x']);
+  });
+});
+
+describe('Session.sendBtwKeys', () => {
+  it('オーバーレイが開いていなければ何も送らない', async () => {
+    const { s, proc } = startedSession();
+    proc.dataHandler('❯ こんにちは');
+    assert.deepEqual(await s.sendBtwKeys(['Escape']), { open: false, sent: false });
+    assert.deepEqual(proc.writes, []);
+  });
+
+  it('開いていれば送り、連打された 2 回目の Escape は送らない（↑↓ は送る）', async () => {
+    vi.useFakeTimers();
+    const { s, proc } = startedSession();
+    proc.dataHandler(BTW_OUTPUT);
+    const first = s.sendBtwKeys(['Escape']);
+    const second = s.sendBtwKeys(['Escape']);
+    const third = s.sendBtwKeys(['Down']);
+    await vi.advanceTimersByTimeAsync(500);
+    assert.deepEqual(await first, { open: true, sent: true });
+    assert.deepEqual(await second, { open: true, sent: false });
+    assert.deepEqual(await third, { open: true, sent: true });
+    assert.deepEqual(proc.writes, ['\x1b', '\x1b[B']);
+  });
+
+  it('入力前の Escape で閉じた後に押された「閉じる」は何も送らない', async () => {
+    vi.useFakeTimers();
+    const { s, proc } = startedSession();
+    proc.dataHandler(BTW_OUTPUT);
+    closeOnEscape(proc);
+    const w = s.write('a');
+    const k = s.sendBtwKeys(['Escape']);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await w;
+    assert.deepEqual(await k, { open: false, sent: false });
+    assert.deepEqual(proc.writes, ['\x1b', 'a']);
+  });
+
+  it('「閉じる」の直後の入力は Escape を重ねず、猶予の間に閉じたのを確かめてから送る', async () => {
+    vi.useFakeTimers();
+    const { s, proc } = startedSession();
+    proc.dataHandler(BTW_OUTPUT);
+    const k = s.sendBtwKeys(['Escape']);
+    const w = s.write('a');
+    await vi.advanceTimersByTimeAsync(0);
+    assert.deepEqual(await k, { open: true, sent: true });
+    // 描き直しが遅れて、少し後に閉じる
+    await vi.advanceTimersByTimeAsync(200);
+    proc.dataHandler('\x1b[2J\x1b[H❯ ');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await w;
+    assert.deepEqual(proc.writes, ['\x1b', 'a']);
+  });
+
+  it('猶予中に入力が来て、待った後もまだ開いていれば（新しい /btw が開いた等）Escape を送ってから送る', async () => {
+    vi.useFakeTimers();
+    const { s, proc } = startedSession();
+    proc.dataHandler(BTW_OUTPUT);
+    // 1 回目の Escape では閉じず、2 回目で閉じる
+    closeOnEscape(proc, { closeAfter: 2 });
+    const k = s.sendBtwKeys(['Escape']);
+    const w = s.write('fix');
+    await vi.advanceTimersByTimeAsync(5_000);
+    await w;
+    assert.deepEqual(await k, { open: true, sent: true });
+    assert.deepEqual(proc.writes, ['\x1b', '\x1b', 'fix']);
+  });
+
+  it('不正なキーは投げる', () => {
+    const { s } = startedSession();
+    assert.throws(() => s.sendBtwKeys(['x']), /Invalid choice key/);
   });
 });
 

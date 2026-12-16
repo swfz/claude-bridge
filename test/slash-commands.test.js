@@ -147,6 +147,8 @@ describe('listSlashCommands', () => {
     assert.equal(find(commands, 'clear').source, 'builtin');
     // /branch はモーダルを開かず即実行される（v2.1.345 で実測。ブリッジは監視を付け替えて追従する）
     assert.equal(find(commands, 'branch').source, 'builtin');
+    // /btw は重ね表示型だが、ブリッジが画面を読んでカードに出す（v2.1.347 で実測）
+    assert.equal(find(commands, 'btw').source, 'builtin');
   });
 
   it('同梱スキル（バイナリ埋め込みの静的リスト）が候補に含まれる', async () => {

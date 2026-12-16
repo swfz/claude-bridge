@@ -58,6 +58,7 @@ import {
   upsertPaneSnapshot,
 } from './open-tabs.js';
 import { parseChoicePrompt } from './choice-prompt.js';
+import { parseBtwOverlay, isBtwCommand, createBtwWatch, createBtwCloseFilter } from './btw-overlay.js';
 import {
   checkChoiceKeyEffect,
   checkChoicePrompt,
@@ -1049,10 +1050,6 @@ async function readChoiceScreen(session) {
   }
 }
 
-async function readChoicePrompt(session) {
-  return (await readChoiceScreen(session)).prompt;
-}
-
 // --- 形式のずれ（format-drift.js）。Claude Code の描き方・状態ファイルが想定と変わった目印を画面に知らせる ---
 const driftReporter = createDriftReporter({
   dataDir: DATA_DIR,
@@ -1125,13 +1122,119 @@ function broadcastChoicePrompt(session, prompt) {
   broadcast(payload);
 }
 
-// 選択肢待ちのセッションだけ画面を読む（待っていなければ prompt を消す通知だけ出す）
+// --- /btw のオーバーレイ（btw-overlay.js）。回答は JSONL に残らず画面にしか出ないので、画面を読んで配る ---
+// ブリッジから /btw を送ったときから、オーバーレイが閉じるか 3 分たつまで短い間隔で読む
+// （busy 中に出した /btw は status が変わらず、waitingFor のポーリングでは拾えないため）
+const btwWatch = createBtwWatch({ ttlMs: 3 * 60_000 });
+// 開いていたものが 2 回続けて閉じて見えたときだけ閉じたと扱う（1 回の読み損ねでカードを消さない）
+const btwCloseFilter = createBtwCloseFilter({ threshold: 2 });
+const BTW_POLL_INTERVAL = 1_000;
+// クライアントへ配った内容（sessionId -> { json, open }）。同じものを送り続けないための記録
+const lastBtwOverlays = new Map();
+// オーバーレイを操作するキー（閉じる・スクロール）。c / f / x / tab のホットキーは送らせない
+const BTW_KEYS = new Set(['Escape', 'Up', 'Down']);
+
+function btwPayload(session, overlay) {
+  return { type: 'btw_overlay', sessionId: session.id, overlay };
+}
+
+function broadcastBtwOverlay(session, overlay) {
+  const payload = btwPayload(session, overlay);
+  const json = JSON.stringify(payload);
+  if (lastBtwOverlays.get(session.id)?.json === json) return;
+  lastBtwOverlays.set(session.id, { json, open: Boolean(overlay) });
+  broadcast(payload);
+}
+
+// 画面からオーバーレイを読む。読めなかったら undefined（閉じたとは扱わない）
+function btwOverlayOf(read) {
+  if (!read?.ok) return undefined;
+  try {
+    return parseBtwOverlay(read.screen);
+  } catch (e) {
+    console.error('Failed to parse /btw overlay:', e.message);
+    return null;
+  }
+}
+
+// 画面を読んだ結果をオーバーレイの見張りに反映して配る。
+// immediate はブリッジ自身が閉じた直後（btw_overlay_key）で、閉じたことをすぐ反映する
+function applyBtwRead(session, read, { immediate = false } = {}) {
+  const parsed = btwOverlayOf(read);
+  if (parsed === undefined) return;
+  const wasOpen = Boolean(lastBtwOverlays.get(session.id)?.open);
+  const overlay = btwCloseFilter.filter(session.id, parsed, { wasOpen, immediate });
+  if (overlay === undefined) return;
+  btwWatch.observe(session.id, overlay);
+  broadcastBtwOverlay(session, overlay);
+}
+
+// 選択肢とオーバーレイを、選択肢の「読み取れませんでした」カードが一瞬出ない順で配る。
+// クライアントはオーバーレイが開いている間だけ選択肢の無い dialog open を隠すので、
+// 開いたときはオーバーレイを先に、閉じたときは選択肢（待ちが解けた通知）を先に送る
+function broadcastChoiceAndBtw(session, choicePrompt, btwRead, opts) {
+  if (btwOverlayOf(btwRead)) {
+    applyBtwRead(session, btwRead, opts);
+    broadcastChoicePrompt(session, choicePrompt);
+  } else {
+    broadcastChoicePrompt(session, choicePrompt);
+    applyBtwRead(session, btwRead, opts);
+  }
+}
+
+// オーバーレイを読む必要があるか: /btw を送った直後の見張り中、TUI のモーダル（dialog open）、
+// 前回開いていた（閉じたことを知るため）
+function shouldReadBtw(session) {
+  return (
+    btwWatch.isWatching(session.id) ||
+    session.waitingFor === 'dialog open' ||
+    Boolean(lastBtwOverlays.get(session.id)?.open)
+  );
+}
+
+async function refreshBtwOverlay(session, opts) {
+  if (!session || typeof session.getScreenText !== 'function') return;
+  applyBtwRead(session, await readChoiceScreen(session), opts);
+}
+
+function forgetBtwOverlay(sessionId) {
+  btwWatch.clear(sessionId);
+  btwCloseFilter.clear(sessionId);
+  lastBtwOverlays.delete(sessionId);
+}
+
+// 見張り中のセッションだけ 1 秒ごとに読む（4 秒の statusInterval では回答の進み具合が遅れて見えるため）
+let btwPolling = false;
+const btwInterval = setInterval(async () => {
+  if (btwPolling) return;
+  const ids = btwWatch.ids();
+  if (ids.length === 0) return;
+  btwPolling = true;
+  try {
+    for (const id of ids) {
+      const session = findSession(id);
+      if (!session || typeof session.getScreenText !== 'function') {
+        forgetBtwOverlay(id);
+        continue;
+      }
+      await refreshBtwOverlay(session);
+    }
+  } finally {
+    btwPolling = false;
+  }
+}, BTW_POLL_INTERVAL);
+wss.on('close', () => clearInterval(btwInterval));
+
+// 選択肢待ちのセッションだけ画面を読む（待っていなければ prompt を消す通知だけ出す）。
+// /btw のオーバーレイを読む必要があるセッションも同じ画面で読む
 async function pollChoicePrompts() {
   const sessions = [...sessionManager.activeSessions(), ...tmuxSessionManager.activeSessions()];
   for (const session of sessions) {
+    const readBtw = shouldReadBtw(session);
     // "dialog open"（TUI のモーダル）でも従来どおり画面は読む（番号付きのメニューならカードで選べる）。
     // ずれの判定は checkChoicePrompt が input needed / permission prompt のときだけ行う
-    const read = session.waitingFor ? await readChoiceScreen(session) : null;
+    const screen = session.waitingFor || readBtw ? await readChoiceScreen(session) : null;
+    const read = session.waitingFor ? screen : null;
     const drift = read ? checkChoicePrompt({ waitingFor: session.waitingFor, read }) : null;
     // 画面を読めなかった回は数え直さず、前回までの連続を保つ
     if (!read || read.ok) {
@@ -1139,7 +1242,12 @@ async function pollChoicePrompts() {
         reportDrift(session, drift, read.screen);
       }
     }
-    broadcastChoicePrompt(session, read?.prompt ?? null);
+    if (readBtw) {
+      broadcastChoiceAndBtw(session, read?.prompt ?? null, screen);
+    } else {
+      broadcastChoicePrompt(session, read?.prompt ?? null);
+      broadcastBtwOverlay(session, null);
+    }
   }
 }
 
@@ -1430,6 +1538,8 @@ wss.on('connection', (ws) => {
         if (session) {
           // 「届かない」調査用に到達だけ記録する（本文は残さない）
           console.log(`input -> ${String(msg.sessionId).slice(0, 8)} (${(msg.text || '').length} chars)`);
+          // /btw は回答が画面にしか出ないので、送ったときから画面を短い間隔で読む
+          if (isBtwCommand(msg.text) && typeof session.getScreenText === 'function') btwWatch.start(session.id);
           session.write(msg.text);
         } else {
           console.warn(`input: session ${msg.sessionId} not found or dead`);
@@ -1459,7 +1569,14 @@ wss.on('connection', (ws) => {
         // 待ち状態のときだけ画面を読む（入力欄に番号付きリストを書いている最中などを
         // プロンプトと誤認しないため。判定は ~/.claude/sessions の waitingFor に任せる）
         await refreshSessionStatus(session);
-        const prompt = session.waitingFor ? await readChoicePrompt(session) : null;
+        const screen = typeof session.getScreenText === 'function' ? await readChoiceScreen(session) : null;
+        const prompt = session.waitingFor ? (screen?.prompt ?? null) : null;
+        // /btw のオーバーレイも合わせて返す（リロード・タブ切替で重複抑止に阻まれずカードを戻すため）。
+        // そのクライアントに送るだけで、配信の記録（lastBtwOverlays）も見張り（btwWatch）も触らない
+        // （触ると、他のクライアントへの配信が重複抑止で止まり、1 回の読み損ねで見張りも止まるため）。
+        // 選択肢より先に送る（dialog open の間に「読み取れませんでした」が一瞬出ないように）
+        const btw = btwOverlayOf(screen);
+        if (btw !== undefined) sendTo(ws, btwPayload(session, btw));
         sendTo(ws, {
           type: 'choice_prompt',
           sessionId: session.id,
@@ -1536,6 +1653,42 @@ wss.on('connection', (ws) => {
           }
         }
         broadcastChoicePrompt(session, after?.prompt ?? null);
+        // 入力欄の Esc ボタンで /btw のオーバーレイを閉じたときにカードを消す（busy 中は waitingFor が無い）
+        if (shouldReadBtw(session)) await refreshBtwOverlay(session, { immediate: true });
+        broadcastSessionList();
+        break;
+      }
+
+      // /btw のオーバーレイの操作（閉じる・スクロール）。カードが古いまま押されたときに、
+      // 作業中の claude へ Escape（中断になり得る）を送らないよう、送る直前に画面を読んで
+      // オーバーレイが開いているときだけ送る
+      case 'btw_overlay_key': {
+        // 画面の判定とキーの送信は、セッションの write と同じ鎖の中で行う（sendBtwKeys）。
+        // 入力前の Escape・連打と入れ違って、入力欄に戻った claude へ Escape が届かないように。
+        // 直前にブリッジが Escape を送っていれば、2 回目の Escape は送らない（escape guard）
+        const session = findSession(msg.sessionId);
+        const keys = Array.isArray(msg.keys) ? msg.keys : [];
+        if (
+          !session ||
+          typeof session.sendBtwKeys !== 'function' ||
+          keys.length === 0 ||
+          !keys.every((k) => BTW_KEYS.has(k))
+        ) {
+          break;
+        }
+        let result;
+        try {
+          result = await session.sendBtwKeys(keys);
+        } catch (e) {
+          console.error('btw_overlay_key failed:', e.message);
+          break;
+        }
+        // 送ったときだけ描き直しを待つ。もう閉じていた（ターミナル側で閉じた等）なら、キーは送らずカードだけ消す
+        if (result.sent) await new Promise((r) => setTimeout(r, SCREEN_SETTLE_MS));
+        // 閉じると dialog open が解けるので、タブの状態と選択肢カードも合わせる
+        await refreshSessionStatus(session);
+        const after = await readChoiceScreen(session);
+        broadcastChoiceAndBtw(session, session.waitingFor ? after.prompt : null, after, { immediate: true });
         broadcastSessionList();
         break;
       }
@@ -1544,6 +1697,7 @@ wss.on('connection', (ws) => {
         jsonlWatcher.stopWatching(msg.sessionId);
         sessionManager.killSession(msg.sessionId);
         lastChoicePrompts.delete(msg.sessionId);
+        forgetBtwOverlay(msg.sessionId);
         forgetSessionDrift(msg.sessionId);
         broadcastSessionList();
         break;
@@ -2052,6 +2206,7 @@ wss.on('connection', (ws) => {
         jsonlWatcher.stopWatching(msg.sessionId);
         tmuxSessionManager.detachSession(msg.sessionId);
         lastChoicePrompts.delete(msg.sessionId);
+        forgetBtwOverlay(msg.sessionId);
         forgetSessionDrift(msg.sessionId);
         broadcastSessionList();
         break;
@@ -2110,6 +2265,7 @@ wss.on('connection', (ws) => {
             jsonlWatcher.stopWatching(id);
             tmuxSessionManager.detachSession(id);
             lastChoicePrompts.delete(id);
+            forgetBtwOverlay(id);
             forgetSessionDrift(id);
           }
           paneSnapshot = removePaneSnapshot(paneSnapshot, claudeSessionId);

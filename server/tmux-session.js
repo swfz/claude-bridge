@@ -7,6 +7,7 @@ import { cwdToProjectDir } from './jsonl-utils.js';
 import { assertValidChoiceKeys, sanitizeChoiceText, CHOICE_KEY_DELAY_MS } from './choice-keys.js';
 import { isVimEditorEnabled, isVimNormalMode } from './vim-mode.js';
 import { checkVimInsert } from './format-drift.js';
+import { parseBtwOverlay, createBtwEscapeGuard, closeBtwOverlayBeforeInput } from './btw-overlay.js';
 
 const execAsync = promisify(exec);
 
@@ -107,11 +108,15 @@ async function verifyInsertMode(paneId, onDrift) {
   if (drift) onDrift(drift, screen);
 }
 
-export async function ensureInsertMode(paneId, { vimEnabled = isVimEditorEnabled, onDrift = null } = {}) {
+// screen を渡すと画面を読み直さずにそれで判定する（直前に読んだ画面を使い回すため）
+export async function ensureInsertMode(
+  paneId,
+  { vimEnabled = isVimEditorEnabled, onDrift = null, screen: given = null } = {},
+) {
   validatePaneId(paneId);
   try {
     if (!(await vimEnabled())) return false;
-    const screen = await capturePane(paneId);
+    const screen = given ?? (await capturePane(paneId));
     if (!isVimNormalMode(screen)) return false;
     await execAsync(`tmux send-keys -t ${paneId} -l i`);
     await delay(INSERT_MODE_DELAY_MS);
@@ -126,6 +131,55 @@ export async function ensureInsertMode(paneId, { vimEnabled = isVimEditorEnabled
     console.error(`Failed to check vim mode of pane ${paneId}:`, e.message);
     return false;
   }
+}
+
+// /btw のオーバーレイを閉じてから入力欄が戻るまでの待ち
+export const BTW_CLOSE_DELAY_MS = 300;
+
+// ブリッジが Escape を送ってから次の Escape を送らない間（閉じる遅延＋描き直しの猶予）
+export const BTW_ESCAPE_COOLDOWN_MS = 1_000;
+
+// 本文を送る前の下ごしらえ。/btw のオーバーレイが開いていれば Escape で閉じ（開いたままだと
+// 普通の文字は捨てられ、c / f / x / tab はホットキーとして食われる）、vim の NORMAL なら INSERT に戻す。
+// 閉じる手順は btw-overlay.js の closeBtwOverlayBeforeInput（直前にブリッジが Escape を送っていれば
+// 重ねず、閉じたのを読み直して確かめる）。
+// waitingFor は呼び出し時の値。選択肢プロンプト待ち（input needed / permission prompt）は入力欄も
+// オーバーレイも出ていないので何もしない。dialog open（TUI のモーダル）は /btw のときだけ閉じ、
+// それ以外のモーダルでは従来どおり何もしない。
+// 戻り値: 'none'（開いていなかった）/ 'closed'（閉じた）/ 'stuck'（閉じられなかった。本文は送らない）
+export async function prepareInputInPane(
+  paneId,
+  {
+    waitingFor = null,
+    onDrift = null,
+    escapeGuard = createBtwEscapeGuard({ cooldownMs: BTW_ESCAPE_COOLDOWN_MS }),
+  } = {},
+) {
+  validatePaneId(paneId);
+  if (waitingFor && waitingFor !== 'dialog open') return 'none';
+  let screen = null;
+  try {
+    screen = await capturePane(paneId);
+  } catch (e) {
+    console.error(`Failed to read screen of pane ${paneId}:`, e.message);
+  }
+  const result = await closeBtwOverlayBeforeInput({
+    screen,
+    readScreen: () => capturePane(paneId),
+    sendEscape: () => execAsync(`tmux send-keys -t ${paneId} Escape`),
+    guard: escapeGuard,
+    closeDelayMs: BTW_CLOSE_DELAY_MS,
+    sleep: delay,
+  });
+  if (result.state === 'stuck') {
+    console.error(`tmux ${paneId}: /btw のオーバーレイを閉じられなかったので、本文は送らずに捨てます`);
+    return 'stuck';
+  }
+  if (result.state === 'closed') console.log(`tmux ${paneId}: /btw のオーバーレイが開いていたので閉じてから送ります`);
+  if (waitingFor && result.state !== 'closed') return result.state;
+  // 閉じた後に読み直した画面を vim の判定に使い回す
+  await ensureInsertMode(paneId, { onDrift, screen: result.screen });
+  return result.state;
 }
 
 // 選択肢プロンプト用の生キー送信。sendKeysToPane と違い Enter を勝手に付けないので、
@@ -475,20 +529,44 @@ export class TmuxSession {
     this.waitingFor = waitingFor ?? null;
     this.createdAt = new Date().toISOString();
     this.type = 'tmux';
+    // /btw のオーバーレイを閉じる Escape の連打よけ（write と sendBtwKeys で共有）
+    this.btwEscapeGuard = createBtwEscapeGuard({ cooldownMs: BTW_ESCAPE_COOLDOWN_MS });
   }
 
   write(text) {
     // INSERT への切り替えと本文の送信が、続けて来た別の write と入れ違わないよう直列にする。
     // 選択肢プロンプト待ちの間は入力欄が出ていないので vim の判定はしない
-    const waiting = Boolean(this.waitingFor);
+    // /btw のオーバーレイが開いていれば先に閉じる（prepareInputInPane）
+    const waitingFor = this.waitingFor ?? null;
     this.writeChain = (this.writeChain || Promise.resolve())
       .then(() =>
-        waiting
-          ? null
-          : ensureInsertMode(this.paneId, { onDrift: (drift, screen) => tmuxDriftHandler?.(this, drift, screen) }),
+        prepareInputInPane(this.paneId, {
+          waitingFor,
+          onDrift: (drift, screen) => tmuxDriftHandler?.(this, drift, screen),
+          escapeGuard: this.btwEscapeGuard,
+        }),
       )
-      .then(() => sendKeysToPane(this.paneId, text));
+      .then((state) => (state === 'stuck' ? null : sendKeysToPane(this.paneId, text)));
     return this.writeChain;
+  }
+
+  // /btw のオーバーレイの操作（閉じる・スクロール）。write と同じ鎖に載せ、画面の判定と送信を
+  // 鎖の中で行う（入力前の Escape や連打と入れ違って、入力欄に戻った claude へ Escape が届かないように）。
+  // 戻り値: { open: 送る直前にオーバーレイが開いていたか, sent: 送ったか }
+  sendBtwKeys(keys) {
+    const run = async () => {
+      const list = assertValidChoiceKeys(keys);
+      const screen = await capturePane(this.paneId);
+      if (!parseBtwOverlay(screen)) return { open: false, sent: false };
+      const toSend = list.filter((k) => k !== 'Escape' || this.btwEscapeGuard.tryEscape());
+      if (toSend.length === 0) return { open: true, sent: false };
+      await sendChoiceKeysToPane(this.paneId, toSend);
+      return { open: true, sent: true };
+    };
+    const result = (this.writeChain || Promise.resolve()).then(run);
+    // 失敗しても鎖を reject のまま残さない（以後の write が届かなくなるため）
+    this.writeChain = result.catch(() => {});
+    return result;
   }
 
   // 選択肢プロンプトの現在の状態を読むための画面テキスト

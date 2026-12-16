@@ -7,9 +7,11 @@ import ChatView from './components/ChatView.jsx';
 import ReviewDraftPanel from './components/ReviewDraftPanel.jsx';
 import InputBar from './components/InputBar.jsx';
 import ChoicePrompt from './components/ChoicePrompt.jsx';
+import BtwOverlay from './components/BtwOverlay.jsx';
 import TaskStrip from './components/TaskStrip.jsx';
 import WorkingIndicator from './components/WorkingIndicator.jsx';
 import { activeChoiceOf, clearObservedPending } from './utils/working.js';
+import { isBtwText } from './utils/btw.js';
 import SubagentDrawer from './components/SubagentDrawer.jsx';
 import ShellOutputDrawer from './components/ShellOutputDrawer.jsx';
 import DiffDrawer from './components/DiffDrawer.jsx';
@@ -166,6 +168,8 @@ export default function App() {
   // 送信した時刻（sessionId -> ms）。status が busy になるまでの数秒、推論中表示を先回りで出すため
   const [pendingTurns, setPendingTurns] = useState({});
   const [choiceError, setChoiceError] = useState(null);
+  // `/btw` の回答のオーバーレイ（sessionId -> overlay | null）。サーバーが画面を読んで送ってくる
+  const [btwOverlays, setBtwOverlays] = useState({});
   // セッションが起動したサブエージェントのタスク一覧（bridgeSessionId -> tasks）
   const [subagentTasks, setSubagentTasks] = useState({});
   // 実行中／終了済みの Bash 出力の一覧（bridgeSessionId -> tasks）
@@ -492,6 +496,13 @@ export default function App() {
 
   useEffect(() => {
     return on('choice_prompt_error', (msg) => setChoiceError(msg.message));
+  }, [on]);
+
+  // /btw の回答（TUI の重ね表示）。overlay が null なら閉じた
+  useEffect(() => {
+    return on('btw_overlay', (msg) => {
+      setBtwOverlays((prev) => ({ ...prev, [msg.sessionId]: msg.overlay ?? null }));
+    });
   }, [on]);
 
   // サブエージェント（Agent ツール）の一覧。JSONL のファイル読みなので readonly でも来る。
@@ -1498,7 +1509,8 @@ export default function App() {
         notifySendFailure();
         return false;
       }
-      addUserMessage(text);
+      // /btw の質問は JSONL に残らない（会話に戻ってこない）ので、チャットに足さない。回答はカードに出る
+      if (!isBtwText(text)) addUserMessage(text);
       // スラッシュコマンドは応答が来ないもの（/clear・モーダル型）があるので先回り表示しない。
       // 既に busy なら status で出ているので要らない（busy の観測で消す仕組みなので、残すと
       // ターンが終わったあとも猶予の間だけ出続ける）
@@ -1529,6 +1541,16 @@ export default function App() {
     if (!activeSessionId) return;
     send({ type: 'answer_choice_prompt', sessionId: activeSessionId, keys: ['Escape'] });
   }, [send, activeSessionId]);
+
+  // /btw の回答カードの操作（閉じる・スクロール）。サーバーは送る直前に画面を読み、
+  // オーバーレイが開いているときだけキーを送る（作業中の claude に Escape を送らないため）
+  const handleBtwKey = useCallback(
+    (keys) => {
+      if (!activeSessionId) return;
+      send({ type: 'btw_overlay_key', sessionId: activeSessionId, keys });
+    },
+    [send, activeSessionId],
+  );
 
   const handleRefreshChoice = useCallback(() => {
     if (!activeSessionId) return;
@@ -2001,7 +2023,12 @@ export default function App() {
   const sessionUiVisible = !showHome && !!activeSessionId;
   const chatPanelsVisible = sessionUiVisible && effectiveViewMode === 'chat';
   // 選択肢カードは今見ているセッションのものだけ。readonly は PTY が無いので操作できない
-  const activeChoice = sessionUiVisible && !isReadonly ? activeChoiceOf(choicePrompts[activeSessionId]) : null;
+  // /btw の回答カード。readonly は画面を持たないので出ない
+  const activeBtw = sessionUiVisible && !isReadonly ? btwOverlays[activeSessionId] || null : null;
+  // /btw を idle 中に開くと waitingFor が dialog open になり、選択肢が無いので「読み取れませんでした」の
+  // カードが出てしまう。オーバーレイが開いている間は、選択肢を読めたときだけ出す
+  const choiceEntry = sessionUiVisible && !isReadonly ? activeChoiceOf(choicePrompts[activeSessionId]) : null;
+  const activeChoice = activeBtw && !choiceEntry?.prompt ? null : choiceEntry;
   const showWorking = sessionUiVisible && !isReadonly && !activeChoice;
   // 推論中インジケータの「裏で実行中…」に出す件数（TaskStrip と同じ一覧から数える）
   const runningAgentCount = (subagentTasks[activeSessionId] || EMPTY_TASKS).filter(
@@ -2311,6 +2338,8 @@ export default function App() {
                         onRefresh={handleRefreshChoice}
                       />
                     )}
+
+                    {activeBtw && <BtwOverlay overlay={activeBtw} onKey={handleBtwKey} />}
 
                     {isReadonly ? (
                       <InputBar

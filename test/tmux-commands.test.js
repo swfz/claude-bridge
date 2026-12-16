@@ -1,4 +1,4 @@
-import { describe, it, beforeEach, vi } from 'vitest';
+import { describe, it, beforeEach, afterEach, vi } from 'vitest';
 import assert from 'node:assert/strict';
 
 // child_process.exec をモック（1回だけ設定）
@@ -35,6 +35,7 @@ const {
   escapeForShell,
   validateSessionName,
   ensureInsertMode,
+  prepareInputInPane,
   setTmuxDriftHandler,
   TmuxSession,
 } = await import('../server/tmux-session.js');
@@ -569,5 +570,236 @@ describe('TmuxSession: tmux に流す操作', () => {
 
   it('不正な paneId では作れない', () => {
     assert.throws(() => make({ paneId: 'bad' }), /Invalid paneId/);
+  });
+});
+
+// /btw のオーバーレイ（Claude Code v2.1.347 の画面を縮めたもの）
+const BTW_SCREEN = [
+  '● 2です。',
+  '',
+  '▔'.repeat(40),
+  '  /btw 今日の天気の話題を一言で',
+  '',
+  '    分かりません。',
+  '',
+  '  tab to browse · c to copy · x to clear history · esc to close',
+].join('\n');
+const IDLE_SCREEN = '● 2です。\n\n❯ ';
+
+// tmux に Escape が届いたら画面を closedScreen に描き直す（closeAfter 回目の Escape で閉じる。0 なら閉じない）
+function closeOnEscape({ closedScreen = IDLE_SCREEN, closeAfter = 1 } = {}) {
+  const origPush = execCalls.push.bind(execCalls);
+  let escapes = 0;
+  execCalls.push = (cmd) => {
+    const n = origPush(cmd);
+    if (cmd.endsWith(' Escape')) {
+      escapes++;
+      if (closeAfter > 0 && escapes >= closeAfter) execCalls._mockStdout = closedScreen;
+    }
+    return n;
+  };
+  return () => {
+    execCalls.push = origPush;
+  };
+}
+
+// fake timers の上でタイマーを全部進めながら待つ
+async function settle(promise) {
+  vi.useFakeTimers();
+  try {
+    const p = Promise.resolve(promise);
+    await vi.runAllTimersAsync();
+    return await p;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+const sentKeys = () => execCalls.filter((c) => c.includes('send-keys'));
+
+describe('prepareInputInPane: /btw のオーバーレイを閉じてから送る', () => {
+  let restore = () => {};
+  beforeEach(() => {
+    vimEnabled = false;
+    execCalls.length = 0;
+    execCalls._mockStdout = '';
+    execError = null;
+  });
+  afterEach(() => {
+    restore();
+    restore = () => {};
+  });
+
+  it('オーバーレイが開いていれば Escape を送り、閉じたのを読み直して確かめてから本文を送る', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    restore = closeOnEscape();
+    const s = new TmuxSession({ id: 'a', name: 'a', paneId: '%5', target: '0:1.1' });
+    vi.useFakeTimers();
+    const p = s.write('hi\r');
+    await vi.runAllTimersAsync();
+    await p;
+    vi.useRealTimers();
+    assert.deepEqual(
+      [...execCalls],
+      [
+        'tmux capture-pane -t %5 -p',
+        'tmux send-keys -t %5 Escape',
+        'tmux capture-pane -t %5 -p',
+        "tmux send-keys -t %5 -l 'hi'",
+        'tmux send-keys -t %5 Enter',
+      ],
+    );
+  });
+
+  it('dialog open（/btw を idle 中に出した）でも閉じ、閉じた後に読み直した画面で vim の判定をする', async () => {
+    vimEnabled = true;
+    execCalls._mockStdout = BTW_SCREEN;
+    restore = closeOnEscape({ closedScreen: INSERT_SCREEN });
+    assert.equal(await settle(prepareInputInPane('%5', { waitingFor: 'dialog open' })), 'closed');
+    assert.deepEqual(
+      [...execCalls],
+      ['tmux capture-pane -t %5 -p', 'tmux send-keys -t %5 Escape', 'tmux capture-pane -t %5 -p'],
+    );
+  });
+
+  it('1 回目の Escape で閉じなければ、猶予が明けてからもう一度 Escape を送る', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    restore = closeOnEscape({ closeAfter: 2 });
+    assert.equal(await settle(prepareInputInPane('%5')), 'closed');
+    assert.deepEqual(sentKeys(), ['tmux send-keys -t %5 Escape', 'tmux send-keys -t %5 Escape']);
+  });
+
+  it('それでも閉じなければ本文を送らない（開いたままのオーバーレイに f などがホットキーとして入らないように）', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    restore = closeOnEscape({ closeAfter: 0 });
+    const s = new TmuxSession({ id: 'a', name: 'a', paneId: '%5', target: '0:1.1' });
+    await settle(s.write('fix\r'));
+    assert.deepEqual(sentKeys(), ['tmux send-keys -t %5 Escape', 'tmux send-keys -t %5 Escape']);
+  });
+
+  it('/btw 以外の dialog open では Escape も vim の判定もしない', async () => {
+    vimEnabled = true;
+    execCalls._mockStdout = NORMAL_SCREEN;
+    assert.equal(await prepareInputInPane('%5', { waitingFor: 'dialog open' }), 'none');
+    assert.deepEqual([...execCalls], ['tmux capture-pane -t %5 -p']);
+  });
+
+  it('選択肢プロンプト待ちは画面を読まない', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    assert.equal(await prepareInputInPane('%5', { waitingFor: 'permission prompt' }), 'none');
+    assert.deepEqual([...execCalls], []);
+  });
+
+  it('最初に画面を読めなくても本文は送る（従来どおり）', async () => {
+    execError = new Error('no pane');
+    assert.equal(await prepareInputInPane('%5'), 'none');
+    execError = null;
+  });
+
+  it('不正な paneId は投げる', async () => {
+    await assert.rejects(() => prepareInputInPane('5'), /Invalid paneId/);
+  });
+});
+
+describe('TmuxSession.sendBtwKeys: /btw のオーバーレイの操作', () => {
+  let restore = () => {};
+  beforeEach(() => {
+    vimEnabled = false;
+    execCalls.length = 0;
+    execCalls._mockStdout = '';
+    execError = null;
+  });
+  afterEach(() => {
+    restore();
+    restore = () => {};
+  });
+
+  const make = () => new TmuxSession({ id: 'a', name: 'a', paneId: '%6', target: '0:1.1' });
+
+  it('オーバーレイが開いていなければキーを送らない', async () => {
+    execCalls._mockStdout = 'idle screen';
+    assert.deepEqual(await make().sendBtwKeys(['Escape']), { open: false, sent: false });
+    assert.deepEqual([...execCalls], ['tmux capture-pane -t %6 -p']);
+  });
+
+  it('連打された 2 回目の Escape は送らず、↑↓ は送る', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    const s = make();
+    const first = s.sendBtwKeys(['Escape']);
+    const second = s.sendBtwKeys(['Escape']);
+    const third = s.sendBtwKeys(['Down']);
+    assert.deepEqual(await first, { open: true, sent: true });
+    assert.deepEqual(await second, { open: true, sent: false });
+    assert.deepEqual(await third, { open: true, sent: true });
+    assert.deepEqual(sentKeys(), ['tmux send-keys -t %6 Escape', 'tmux send-keys -t %6 Down']);
+  });
+
+  it('入力前の Escape で閉じた後に押された「閉じる」は何も送らない（同じ鎖で直列）', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    restore = closeOnEscape();
+    const s = make();
+    const w = s.write('hi\r');
+    const k = s.sendBtwKeys(['Escape']);
+    await settle(w);
+    assert.deepEqual(await k, { open: false, sent: false });
+    assert.deepEqual(sentKeys(), [
+      'tmux send-keys -t %6 Escape',
+      "tmux send-keys -t %6 -l 'hi'",
+      'tmux send-keys -t %6 Enter',
+    ]);
+  });
+
+  it('「閉じる」の直後の入力は Escape を重ねず、猶予の間に閉じたのを確かめてから送る', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    restore = closeOnEscape();
+    const s = make();
+    const k = s.sendBtwKeys(['Escape']);
+    const w = s.write('hi\r');
+    await settle(w);
+    assert.deepEqual(await k, { open: true, sent: true });
+    assert.deepEqual(sentKeys(), [
+      'tmux send-keys -t %6 Escape',
+      "tmux send-keys -t %6 -l 'hi'",
+      'tmux send-keys -t %6 Enter',
+    ]);
+  });
+
+  it('猶予中に入力が来て、待った後もまだ開いていれば（新しい /btw が開いた等）Escape を送ってから送る', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    // 1 回目の Escape では閉じず（直後に別の /btw が開いたのと同じ）、2 回目で閉じる
+    restore = closeOnEscape({ closeAfter: 2 });
+    const s = make();
+    const k = s.sendBtwKeys(['Escape']);
+    const w = s.write('fix\r');
+    await settle(w);
+    assert.deepEqual(await k, { open: true, sent: true });
+    assert.deepEqual(sentKeys(), [
+      'tmux send-keys -t %6 Escape',
+      'tmux send-keys -t %6 Escape',
+      "tmux send-keys -t %6 -l 'fix'",
+      'tmux send-keys -t %6 Enter',
+    ]);
+  });
+
+  it('猶予中に入力が来て、Escape を重ねても閉じなければ本文は送らない', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    restore = closeOnEscape({ closeAfter: 0 });
+    const s = make();
+    const k = s.sendBtwKeys(['Escape']);
+    const w = s.write('fix\r');
+    await settle(w);
+    await k;
+    assert.ok(sentKeys().every((c) => !c.includes('fix')));
+  });
+
+  it('送信に失敗しても、以後の write は届く', async () => {
+    execCalls._mockStdout = BTW_SCREEN;
+    const s = make();
+    execError = new Error('boom');
+    await assert.rejects(() => s.sendBtwKeys(['Down']));
+    execError = null;
+    execCalls._mockStdout = 'idle';
+    await s.write('ok\r');
+    assert.equal(execCalls[execCalls.length - 1], 'tmux send-keys -t %6 Enter');
   });
 });
