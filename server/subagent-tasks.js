@@ -182,6 +182,9 @@ export async function listSubagentTasks({ projectDir, claudeSessionId, projectsD
       agentType: meta.agentType || '',
       description: meta.description || '',
       status: (await isDone(meta, agentId)) ? 'completed' : 'running',
+      // 入れ子（サブエージェントが起こしたサブエージェント）の親と、起こした Agent 呼び出しの id
+      parentAgentId: meta.parentAgentId || null,
+      toolUseId: meta.toolUseId || null,
       updatedAt,
       size,
     });

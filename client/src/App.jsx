@@ -160,6 +160,8 @@ export default function App() {
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   // ホームの「セッション詳細」に出すターン詳細（開いている 1 件分だけ持つ）
   const [sessionTurns, setSessionTurns] = useState(null);
+  // セッション詳細の「サブエージェント」「コンテキスト」タブ（開いている 1 件分だけ持つ）
+  const [sessionInsight, setSessionInsight] = useState(null);
   // ホームの行の「直近のやりとり」。{[sessionId]: {exchanges, error, updatedAt}}。エントリが無い＝読み込み中
   const [recentExchanges, setRecentExchanges] = useState({});
   const recentExchangesRef = useRef(recentExchanges);
@@ -744,6 +746,13 @@ export default function App() {
   }, [on]);
 
   useEffect(() => {
+    return on('session_insight', (msg) => {
+      const { type: _type, ...insight } = msg;
+      setSessionInsight(insight);
+    });
+  }, [on]);
+
+  useEffect(() => {
     return on('session_recent', (msg) => {
       if (!msg.sessionId) return;
       const pending = recentPendingRef.current;
@@ -1094,6 +1103,15 @@ export default function App() {
     ({ sessionId, projectDir }) => {
       setSessionTurns(null);
       send({ type: 'get_session_turns', sessionId, projectDir });
+    },
+    [send],
+  );
+
+  // サブエージェントとコンテキストのタブも JSONL を全文読むので、タブを開いたときだけ取る
+  const requestSessionInsight = useCallback(
+    ({ sessionId, projectDir }) => {
+      setSessionInsight(null);
+      send({ type: 'get_session_insight', sessionId, projectDir });
     },
     [send],
   );
@@ -2271,6 +2289,8 @@ export default function App() {
                     onRequestCalendar={requestCalendar}
                     sessionTurns={sessionTurns}
                     onRequestSessionTurns={requestSessionTurns}
+                    sessionInsight={sessionInsight}
+                    onRequestSessionInsight={requestSessionInsight}
                     sessions={sessions}
                     runningSessions={runningSessions}
                     sensitive={sensitiveSessions}
@@ -2307,6 +2327,8 @@ export default function App() {
                     onRefreshHeatmap={requestHeatmap}
                     sessionTurns={sessionTurns}
                     onRequestSessionTurns={requestSessionTurns}
+                    sessionInsight={sessionInsight}
+                    onRequestSessionInsight={requestSessionInsight}
                     recentExchanges={recentExchanges}
                     onRequestRecentExchanges={requestRecentExchanges}
                     error={homeError}

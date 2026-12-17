@@ -85,8 +85,12 @@
 
 .session-detail-totals {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px 14px;
+  height: 34px;
+  box-sizing: border-box;
+  overflow: hidden;
+  white-space: nowrap;
   padding: 8px 16px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
@@ -220,4 +224,275 @@
   .session-turn-head {
     flex-wrap: wrap;
   }
+}
+
+/* タブ（ターン / サブエージェント / コンテキスト）。ドロワー見出しの下線タブは中立色の下線 */
+.session-detail-tabs {
+  display: flex;
+  gap: 16px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.session-detail-tab {
+  padding: 8px 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.session-detail-tab:hover {
+  color: var(--text-primary);
+}
+
+.session-detail-tab.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--text-primary);
+}
+
+/* サブエージェント・コンテキストのタブの中身 */
+.insight-section {
+  padding: 12px 16px 24px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.insight-section h4 {
+  margin: 20px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.insight-timeline {
+  margin-bottom: 16px;
+}
+
+.insight-timeline-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-left: 0;
+  font-size: 10px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-timeline > .insight-timeline-axis {
+  margin-left: 152px;
+}
+
+.insight-timeline-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  height: 20px;
+}
+
+.insight-timeline-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.insight-timeline-track {
+  position: relative;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--bg-surface);
+}
+
+/* 量ではなく区間なので中立色。実行中だけ稼働中の緑 */
+.insight-timeline-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  border-radius: 2px;
+  background: var(--text-secondary);
+}
+
+.insight-timeline-break {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 0;
+  border-left: 1px dashed var(--text-secondary);
+  opacity: 0.6;
+}
+
+.insight-timeline-bar.running {
+  background: var(--success);
+}
+
+/* 背景（親は先に進んだ）は枠だけ、前景（親が待っていた）と不明は塗り。色は意味（実行中）に取っておく。
+   .running より後に置いて、背景の塗りを消す */
+.insight-timeline-bar.background {
+  background: transparent;
+  border: 1px solid var(--text-secondary);
+  box-sizing: border-box;
+}
+
+.insight-timeline-bar.running.background {
+  border-color: var(--success);
+}
+
+.insight-agents {
+  border-top: 1px solid var(--border);
+}
+
+.insight-agent {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.insight-agent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.insight-agent-type {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insight-agent-desc {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insight-agent-span {
+  flex: none;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-agent-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 2px 0 0 14px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-agent-desc {
+  color: var(--text-secondary);
+}
+
+.insight-status {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 0;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  opacity: 0.5;
+  vertical-align: middle;
+}
+
+.insight-status.running {
+  background: var(--success);
+  opacity: 1;
+}
+
+.insight-context-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.insight-context-pct {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-context-tokens {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-context-meter {
+  height: 6px;
+  margin-top: 6px;
+  border-radius: 3px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.insight-context-meter span {
+  display: block;
+  height: 100%;
+  background: var(--text-secondary);
+}
+
+.insight-bar-row {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) 110px;
+  gap: 8px;
+  align-items: center;
+  height: 22px;
+}
+
+.insight-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insight-bar-track {
+  height: 8px;
+}
+
+.insight-bar-fill {
+  display: block;
+  height: 100%;
+  min-width: 1px;
+  border-radius: 2px;
+  background: var(--text-secondary);
+  opacity: 0.7;
+}
+
+.insight-bar-value {
+  text-align: right;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-trend {
+  display: block;
+  width: 100%;
+  height: 80px;
+  border-bottom: 1px solid var(--border);
+}
+
+.insight-trend-guide {
+  stroke: var(--border);
+  stroke-dasharray: 4 4;
+}
+
+.insight-trend-line {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+/* 失敗したツールの数（例外なので赤） */
+.insight-tool-errors {
+  color: var(--danger);
 }

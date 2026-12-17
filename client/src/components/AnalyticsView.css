@@ -462,3 +462,55 @@ body.light-mode .analytics-heat-row[data-metric='approvals'] {
 .analytics-turn-title {
   color: var(--text-primary);
 }
+
+/* セッションの一覧。件数で下を動かさないよう高さを固定して中をスクロールさせる */
+.analytics-sessions {
+  height: 360px;
+  overflow-y: auto;
+}
+
+.analytics-session {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px 150px 160px 56px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  height: 30px;
+  padding: 0 4px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.analytics-session:hover {
+  background: var(--bg-surface);
+}
+
+.analytics-session > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.analytics-session-title {
+  color: var(--text-primary);
+}
+
+/* 内訳の割合。長さは全部同じ（量はとなりの時間で示す） */
+.analytics-session-bar {
+  width: 100%;
+  height: 8px;
+}
+
+.analytics-session-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-session-more {
+  padding: 8px 4px;
+}

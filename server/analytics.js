@@ -9,7 +9,7 @@ import {
   skillNameOf,
 } from './jsonl-utils.js';
 import { approvalKindOf, askKindOf } from './approvals.js';
-import { collectJsonlFiles, getSessionActiveMs, localDateKey } from './activity-heatmap.js';
+import { EDIT_TOOLS, RESEARCH_TOOLS, collectJsonlFiles, getSessionActiveMs, localDateKey } from './activity-heatmap.js';
 import { parseCommitSubjects, turnPrompt } from './session-turns.js';
 import { snippetText, userPrompt } from './session-summary.js';
 import { DATA_DIR } from './storage.js';
@@ -24,7 +24,8 @@ import { DATA_DIR } from './storage.js';
 // 3: 承認だけの返事とスキルの利用を足す
 // 4: セッションのタイトルを足す
 // 5: MCP ツールの呼び出しを足す
-const CACHE_VERSION = 5;
+// 6: ツールの種類別の回数を足す
+const CACHE_VERSION = 6;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
@@ -68,6 +69,8 @@ export function emptyEntry() {
     skills: [],
     // MCP ツールの呼び出し: [ms, ツール名（mcp__<サーバー>__<ツール>）]
     mcp: [],
+    // 日付 -> ツールの種類別の呼び出し回数（TOOL_FAMILIES の順）
+    toolsByDay: {},
     // 結果待ちのツール: id -> { wait, agent, commits }
     tools: {},
     // 日付 -> モデル -> トークン。advisor の分は「<モデル>|advisor」
@@ -147,6 +150,18 @@ function countUsage(entry, record, ms) {
   }
 }
 
+// ツールの種類。調査と編集はカレンダーの「調査 / 実装」と同じ分け方
+export const TOOL_FAMILIES = ['research', 'edit', 'bash', 'mcp', 'agent', 'other'];
+
+export function toolFamilyOf(name) {
+  if (RESEARCH_TOOLS.has(name)) return 0;
+  if (EDIT_TOOLS.has(name)) return 1;
+  if (name === 'Bash') return 2;
+  if (typeof name === 'string' && name.startsWith('mcp__')) return 3;
+  if (AGENT_TOOLS.has(name)) return 4;
+  return 5;
+}
+
 function rememberTool(entry, block) {
   const commits = block.name === 'Bash' ? parseCommitSubjects(block.input?.command).length : 0;
   entry.tools[block.id] = { wait: WAIT_TOOLS.has(block.name), agent: AGENT_TOOLS.has(block.name), commits };
@@ -198,6 +213,8 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
         entry.skills.push([ms, String(block.input.skill).replace(/^\//, ''), 0]);
       }
       if (typeof block.name === 'string' && block.name.startsWith('mcp__')) entry.mcp.push([ms, block.name]);
+      const counts = (entry.toolsByDay[localDateKey(new Date(ms))] ||= TOOL_FAMILIES.map(() => 0));
+      counts[toolFamilyOf(block.name)] += 1;
     }
     countUsage(entry, record, ms);
     return;
@@ -300,6 +317,7 @@ const emptyDay = () => ({
   approvals: [],
   skills: {},
   mcp: {},
+  tools: TOOL_FAMILIES.map(() => 0),
 });
 
 // セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
@@ -309,7 +327,7 @@ function summarize(dir, files, activeSessions) {
   const sessionOf = (sessionId, projectDir) => {
     let session = sessions.get(sessionId);
     if (!session) {
-      session = { sessionId, projectDir, cwd: null, headless: false, days: {} };
+      session = { sessionId, projectDir, cwd: null, headless: false, title: '', days: {} };
       sessions.set(sessionId, session);
     }
     return session;
@@ -333,6 +351,12 @@ function summarize(dir, files, activeSessions) {
     }
     const { custom, ai, first } = entry.titles;
     const title = custom || ai || first;
+    // タイトルは本体のもの（サブエージェントの JSONL には書かれない）
+    if (isNew) session.title = title;
+    for (const [date, counts] of Object.entries(entry.toolsByDay)) {
+      const cell = cellOf(session, date);
+      counts.forEach((count, i) => (cell.tools[i] += count));
+    }
     const open = toTurn(entry.open);
     for (const [startMs, activeMs, prompt, approval] of open ? [...entry.turns, open] : entry.turns) {
       const cell = cellOf(session, localDateKey(new Date(startMs)));
