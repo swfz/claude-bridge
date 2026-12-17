@@ -230,6 +230,8 @@ export default function HomeView({
   onRefreshHeatmap,
   sessionTurns,
   onRequestSessionTurns,
+  sessionInsight,
+  onRequestSessionInsight,
   recentExchanges,
   onRequestRecentExchanges,
   error,
@@ -839,6 +841,8 @@ export default function HomeView({
           target={detailTarget}
           data={sessionTurns}
           onRequest={onRequestSessionTurns}
+          insight={sessionInsight}
+          onRequestInsight={onRequestSessionInsight}
           onOpen={openSession}
           onClose={closeDetail}
         />

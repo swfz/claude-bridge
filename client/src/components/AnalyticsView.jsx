@@ -24,6 +24,7 @@ import {
   projectBusy,
   projectLabel,
   projectOptions,
+  sessionRows,
   shiftPeriod,
   skillRows,
   sumBusyParts,
@@ -311,6 +312,48 @@ function BusySegments({ parts }) {
   ));
 }
 
+// 一覧に描く行数の上限（全期間では千件を超え、全部描くと重い）。残りは件数だけ出す
+const SESSION_ROWS_MAX = 200;
+
+// セッションの一覧。AI 稼働の多い順に、タイトル・プロジェクト・主な分類・内訳の割合を並べ、クリックで詳細を開く
+function SessionList({ rows, empty, onOpen }) {
+  const shown = rows.slice(0, SESSION_ROWS_MAX);
+  return (
+    <section className="analytics-block">
+      <h3
+        title={`AI 稼働の多い順。分類は、調査 / 実装 / 対話（調査系と編集系のツールの数を比べる）と、一番多く呼んだツールの種類\n${BUSY_PARTS_TITLE}`}
+      >
+        セッション
+        {rows.length > 0 && <span className="analytics-count"> {rows.length} 件</span>}
+      </h3>
+      <div className="analytics-note">{rows.length > 0 ? <BusyLegend items={rows} /> : ''}</div>
+      <div className="analytics-sessions">
+        {rows.length === 0 && <div className="analytics-empty">{empty}</div>}
+        {shown.map((row) => (
+          <button
+            key={row.sessionId}
+            type="button"
+            className="analytics-session"
+            title={[row.title || row.sessionId, busyTitle({ ...row, label: 'AI 稼働' })].join('\n')}
+            onClick={() => onOpen(row)}
+          >
+            <span className="analytics-session-title">{row.title || row.sessionId.slice(0, 8)}</span>
+            <span className="analytics-session-project">{row.project}</span>
+            <span className="analytics-session-kind">{[row.phase, row.mainTool].filter(Boolean).join(' · ')}</span>
+            <span className="analytics-bar-fill parts analytics-session-bar">
+              <BusySegments parts={row.parts} />
+            </span>
+            <span className="analytics-session-value">{formatDuration(row.value)}</span>
+          </button>
+        ))}
+        {rows.length > shown.length && (
+          <div className="analytics-empty analytics-session-more">ほか {rows.length - shown.length} 件</div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 // note は見出しの下の 1 行。中身が無いときも高さは確保する
 // 全件を並べ、溢れた分は枠の中でスクロールする（件数で下の要素を動かさない）。tall は項目の多いもの用で、件数も出す
 function BarList({ title, hint, items, format, empty, note, rows, tall = false }) {
@@ -366,6 +409,8 @@ export default function AnalyticsView({
   onRequestCalendar,
   sessionTurns,
   onRequestSessionTurns,
+  sessionInsight,
+  onRequestSessionInsight,
   sessions,
   runningSessions,
   sensitive,
@@ -445,6 +490,8 @@ export default function AnalyticsView({
     () => skillRows((shareMode ? summarizePeriod(visibleSessions, slice, period) : current)?.skills),
     [visibleSessions, slice, period, shareMode, current],
   );
+  // タイトル・プロジェクト名が出るので、共有モードではセンシティブ指定のセッションを除く
+  const sessionList = useMemo(() => sessionRows(visibleSessions, { period, slice }), [visibleSessions, period, slice]);
   // サーバー名・ツール名にもプロジェクトの名前が入りうるので、スキルと同じく共有モードではセンシティブ指定の分を除く
   const mcp = useMemo(
     () => mcpRows((shareMode ? summarizePeriod(visibleSessions, slice, period) : current)?.mcp),
@@ -556,6 +603,20 @@ export default function AnalyticsView({
         </div>
       </div>
 
+      <SessionList
+        rows={sessionList}
+        empty={emptyText('記録')}
+        onOpen={(row) =>
+          setDetailTarget({
+            sessionId: row.sessionId,
+            projectDir: row.projectDir,
+            cwd: row.cwd,
+            title: row.title,
+            tab: 'subagents',
+          })
+        }
+      />
+
       <section className="analytics-block">
         <h3 title={`${STRETCH_TITLE}\n${periodDays(period) > 7 ? '長い順' : '新しい順'}`}>
           長く走れた指示（15 分以上）
@@ -593,6 +654,8 @@ export default function AnalyticsView({
           target={detailTarget}
           data={sessionTurns}
           onRequest={onRequestSessionTurns}
+          insight={sessionInsight}
+          onRequestInsight={onRequestSessionInsight}
           onOpen={(target) => {
             setDetailTarget(null);
             openSessionTarget(target, { sessions, runningSessions, onSelectTab, onAttachTmux, onOpenReadonly });

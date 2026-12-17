@@ -83,8 +83,8 @@ const STALE_FILE_MS = 10 * 60 * 1000;
 // Bash と MCP は並列に実行され得るので含めない
 const SEQUENTIAL_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 // 「調査していたのか、手を動かしていたのか」を枠ごとに見るためのツールの分類
-const RESEARCH_TOOLS = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']);
-const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
+export const RESEARCH_TOOLS = new Set(['Read', 'Grep', 'Glob', 'WebFetch', 'WebSearch']);
+export const EDIT_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
 
 // `claude -p` のセッションの行（entrypoint が sdk-cli など）。JSON の中の文字列は \" になるので一致しない
 const HEADLESS_RE = /"entrypoint":"sdk/;

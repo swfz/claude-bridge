@@ -23,6 +23,7 @@ import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
 import { nextTabName } from './tab-title.js';
 import { readSessionSummary, readSessionTitle } from './session-summary.js';
 import { readSessionTurns } from './session-turns.js';
+import { readSessionInsight } from './session-insight.js';
 import {
   buildNewSessionArgs,
   isGitRepo,
@@ -2115,6 +2116,24 @@ wss.on('connection', (ws) => {
               }),
             );
           });
+        break;
+      }
+
+      case 'get_session_insight': {
+        // セッション詳細の「サブエージェント」「コンテキスト」タブ。本体とサブエージェントの JSONL を全文読むので、
+        // タブを開いたときだけ呼ばれる。get_session_turns と同じく、パスは検証した値から組み立てる
+        const { sessionId, projectDir } = msg;
+        if (typeof sessionId !== 'string' || !/^[\w-]+$/.test(sessionId) || !isValidProjectDir(projectDir)) {
+          ws.send(JSON.stringify({ type: 'session_insight', sessionId, error: 'セッションの指定が不正です' }));
+          break;
+        }
+        readSessionInsight({ projectDir, sessionId })
+          .then((result) => ws.send(JSON.stringify({ type: 'session_insight', sessionId, ...result })))
+          .catch((err) =>
+            ws.send(
+              JSON.stringify({ type: 'session_insight', sessionId, error: `詳細を読めませんでした: ${err.message}` }),
+            ),
+          );
         break;
       }
 

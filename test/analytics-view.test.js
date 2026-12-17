@@ -21,7 +21,10 @@ import {
   skillRows,
   summarizePeriod,
   weekHeatLevel,
+  mainToolFamily,
   mcpRows,
+  phaseOfTools,
+  sessionRows,
   splitMcpName,
 } from '../client/src/utils/analytics.js';
 import { openSessionTarget } from '../client/src/utils/openSession.js';
@@ -381,5 +384,48 @@ describe('mcpRows', () => {
 
   it('ツール名の区切りが無い名前はサーバーだけにする', () => {
     assert.deepEqual(splitMcpName('mcp__odd'), ['odd', '']);
+  });
+});
+
+describe('sessionRows', () => {
+  const slice = { launch: 'all', project: '' };
+  const day = (activeMs, subagentMs, advisorMs, tools) => ({ activeMs, subagentMs, advisorMs, tools });
+  it('期間の分を足し、AI 稼働の多い順に、内訳と主な分類を付ける', () => {
+    const rows = sessionRows(
+      [
+        {
+          sessionId: 'a',
+          projectDir: '-w-app',
+          cwd: '/w/app',
+          title: '直す',
+          days: { '2026-11-16': day(10, 4, 1, [1, 3, 5, 0, 0, 0]), '2026-11-09': day(99, 0, 0, [9, 0, 0, 0, 0, 0]) },
+        },
+        { sessionId: 'b', projectDir: '-w-doc', cwd: '/w/doc', days: { '2026-11-17': day(20, 0, 0, undefined) } },
+        {
+          sessionId: 'c',
+          projectDir: '-w-doc',
+          cwd: '/w/doc',
+          days: { '2026-11-17': day(0, 0, 0, [1, 0, 0, 0, 0, 0]) },
+        },
+      ],
+      { slice, period: WEEK },
+    );
+    assert.deepEqual(
+      rows.map((r) => [r.sessionId, r.title, r.project, r.value, r.parts, r.phase, r.mainTool]),
+      [
+        ['b', '', 'doc', 20, { main: 20, subagent: 0, advisor: 0 }, '対話', ''],
+        ['a', '直す', 'app', 10, { main: 5, subagent: 4, advisor: 1 }, '実装', 'Bash'],
+      ],
+    );
+    assert.deepEqual(sessionRows(undefined, { slice, period: WEEK }), []);
+  });
+
+  it('調査 / 実装 / 対話と、一番多いツールの種類', () => {
+    assert.deepEqual(
+      [phaseOfTools([3, 1, 0, 0, 0, 0]), phaseOfTools([2, 2, 0, 0, 0, 0]), phaseOfTools([0, 0, 5, 0, 0, 0])],
+      ['research', 'edit', 'talk'],
+    );
+    assert.equal(mainToolFamily([0, 0, 0, 4, 4, 0]), 'MCP');
+    assert.equal(mainToolFamily([0, 0, 0, 0, 0, 0]), '');
   });
 });

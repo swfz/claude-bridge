@@ -279,6 +279,8 @@ describe('getAnalytics', () => {
       activityCacheFile: join(root, 'a.json'),
       now: BASE + 60 * MIN,
     });
+    // ツールの種類別の回数（調査・編集・Bash・MCP・サブエージェント・その他）。サブエージェントの分も親に足す
+    assert.deepEqual(data.sessions[0].days['2026-11-18'].tools, [0, 0, 1, 3, 0, 0]);
     assert.deepEqual(data.sessions[0].days['2026-11-18'].mcp, {
       mcp__datadog__search_logs: 2,
       mcp__claude_ai_X__run: 1,

@@ -325,6 +325,61 @@ export function mcpRows(calls) {
     .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
 }
 
+// ツールの種類（サーバーの TOOL_FAMILIES と同じ順）
+export const TOOL_FAMILY_LABELS = ['調査', '編集', 'Bash', 'MCP', 'サブエージェント', 'その他'];
+const PHASE_LABELS = { research: '調査', edit: '実装', talk: '対話' };
+
+// 調査 / 実装 / 対話。カレンダーの phaseOf と同じく、編集系が調査系以上なら実装
+export function phaseOfTools(tools) {
+  const [research, edit] = tools;
+  if (edit > 0 && edit >= research) return 'edit';
+  if (research > 0) return 'research';
+  return 'talk';
+}
+
+// 一番多く呼んだツールの種類（無ければ ''）
+export function mainToolFamily(tools) {
+  let best = -1;
+  tools.forEach((count, i) => {
+    if (count > 0 && (best === -1 || count > tools[best])) best = i;
+  });
+  return best === -1 ? '' : TOOL_FAMILY_LABELS[best];
+}
+
+// セッションの一覧（AI 稼働の多い順）。parts は AI 稼働の内訳、tools はツールの種類別の回数
+export function sessionRows(sessions, { period, slice }) {
+  const rows = [];
+  for (const session of sessions || []) {
+    if (!matchesSlice(session, slice)) continue;
+    const parts = emptyParts();
+    const tools = TOOL_FAMILY_LABELS.map(() => 0);
+    let value = 0;
+    for (const [date, day] of Object.entries(session.days)) {
+      if (!inPeriod(date, period)) continue;
+      value += day.activeMs;
+      parts.main += day.activeMs - day.subagentMs - day.advisorMs;
+      parts.subagent += day.subagentMs;
+      parts.advisor += day.advisorMs;
+      (day.tools || []).forEach((count, i) => (tools[i] += count));
+    }
+    if (value <= 0) continue;
+    const phase = phaseOfTools(tools);
+    rows.push({
+      sessionId: session.sessionId,
+      projectDir: session.projectDir,
+      cwd: session.cwd,
+      title: session.title || '',
+      project: projectOf(session),
+      value,
+      parts,
+      tools,
+      phase: PHASE_LABELS[phase],
+      mainTool: mainToolFamily(tools),
+    });
+  }
+  return rows.sort((a, b) => b.value - a.value || a.sessionId.localeCompare(b.sessionId));
+}
+
 // 期間の中で始まった長い指示（対話と一緒に見るときは claude -p を混ぜない）。
 // 1 週間までは新しい順、それより長ければ長く走れた順
 export function longTurnsOf(turns, period, slice) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { contextColorFor, contextPercent, formatTokens } from '../utils/contextUsage.js';
 import {
   formatDuration,
@@ -10,18 +10,45 @@ import {
 } from '../utils/sessionTurns.js';
 import './SessionDetailDrawer.css';
 import SessionIdCopy from './SessionIdCopy.jsx';
+import { ContextPanel, SubagentPanel } from './SessionInsight.jsx';
+
+const TABS = [
+  { key: 'turns', label: 'ターン' },
+  { key: 'subagents', label: 'サブエージェント' },
+  { key: 'context', label: 'コンテキスト' },
+];
 
 // ホームの「セッション詳細」。ユーザーの指示 1 件を 1 ターンとして、時刻・トークン・
 // 所要時間・コンテキスト量と、そのターンで作ったコミット・PR・編集したファイルを並べる。
 // 「この時間に何をしていたか」を開かずに振り返るためのもので、データはパネルを開いたときに取る。
 // target に startMs（と endMs）があれば、その時刻の指示に色を付けて見える位置までスクロールする。
-export default function SessionDetailDrawer({ target, data, onRequest, onOpen, onClose }) {
+// target.tab で開くタブを選べる（既定はターン）。サブエージェントとコンテキストのタブのデータ（insight）は、
+// そのタブを開いたときに取る
+export default function SessionDetailDrawer({ target, data, onRequest, insight, onRequestInsight, onOpen, onClose }) {
   const sessionId = target?.sessionId;
   const projectDir = target?.projectDir;
+  const [tab, setTab] = useState(target?.tab || 'turns');
+  // 開いたまま別のセッションに切り替わったら、そのセッションの開き方のタブに戻す
+  const [shownSession, setShownSession] = useState(sessionId);
+  if (shownSession !== sessionId) {
+    setShownSession(sessionId);
+    setTab(target?.tab || 'turns');
+  }
 
   useEffect(() => {
     if (sessionId && projectDir) onRequest({ sessionId, projectDir });
   }, [sessionId, projectDir, onRequest]);
+
+  const currentInsight = insight && insight.sessionId === sessionId ? insight : null;
+  // 開いている間は、同じセッションならタブを行き来しても取り直さない。開き直したら（マウントし直したら）取り直す
+  // （App に残っている前回の分は、動いているセッションでは古い）
+  const requestedRef = useRef(null);
+  const needsInsight = tab !== 'turns';
+  useEffect(() => {
+    if (!needsInsight || !sessionId || !projectDir || requestedRef.current === sessionId) return;
+    requestedRef.current = sessionId;
+    onRequestInsight?.({ sessionId, projectDir });
+  }, [needsInsight, sessionId, projectDir, onRequestInsight]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -68,19 +95,47 @@ export default function SessionDetailDrawer({ target, data, onRequest, onOpen, o
           </button>
         </header>
 
-        {totals && (
-          <div className="session-detail-totals">
-            <span>指示 {totals.prompts}</span>
-            <span>{formatTokens(totals.tokens)} tok</span>
-            {totals.durationMs > 0 && <span>{formatDuration(totals.durationMs)}</span>}
-            <span>コミット {totals.commits}</span>
-            <span>PR {totals.prs}</span>
-            <span>変更 {totals.editedFiles} ファイル</span>
-          </div>
-        )}
+        {/* 届く前も同じ高さで置いておく（下のタブを後から押し下げない） */}
+        <div className="session-detail-totals">
+          {totals && (
+            <>
+              <span>指示 {totals.prompts}</span>
+              <span>{formatTokens(totals.tokens)} tok</span>
+              {totals.durationMs > 0 && <span>{formatDuration(totals.durationMs)}</span>}
+              <span>コミット {totals.commits}</span>
+              <span>PR {totals.prs}</span>
+              <span>変更 {totals.editedFiles} ファイル</span>
+            </>
+          )}
+        </div>
+
+        <div className="session-detail-tabs" role="tablist">
+          {TABS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.key}
+              className={`session-detail-tab${tab === item.key ? ' active' : ''}`}
+              onClick={() => setTab(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
 
         <div className="session-detail-body" ref={bodyRef}>
-          {current?.error ? (
+          {tab !== 'turns' ? (
+            currentInsight?.error ? (
+              <p className="session-detail-empty">{currentInsight.error}</p>
+            ) : !currentInsight ? (
+              <p className="session-detail-empty">読み込み中…</p>
+            ) : tab === 'subagents' ? (
+              <SubagentPanel insight={currentInsight} />
+            ) : (
+              <ContextPanel insight={currentInsight} />
+            )
+          ) : current?.error ? (
             <p className="session-detail-empty">{current.error}</p>
           ) : !current ? (
             <p className="session-detail-empty">読み込み中…</p>
