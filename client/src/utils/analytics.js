@@ -337,10 +337,12 @@ export function phaseOfTools(tools) {
   return 'talk';
 }
 
-// 一番多く呼んだツールの種類（無ければ ''）
+// 調査・編集を除いて一番多く呼んだツールの種類（無ければ ''）。調査・編集は phaseOfTools で出しているので、
+// 並べると「調査 · 調査」と重なる
 export function mainToolFamily(tools) {
   let best = -1;
   tools.forEach((count, i) => {
+    if (i < 2) return;
     if (count > 0 && (best === -1 || count > tools[best])) best = i;
   });
   return best === -1 ? '' : TOOL_FAMILY_LABELS[best];

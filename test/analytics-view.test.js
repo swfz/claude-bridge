@@ -427,5 +427,8 @@ describe('sessionRows', () => {
     );
     assert.equal(mainToolFamily([0, 0, 0, 4, 4, 0]), 'MCP');
     assert.equal(mainToolFamily([0, 0, 0, 0, 0, 0]), '');
+    // 調査・編集は分類で出すので数えない
+    assert.equal(mainToolFamily([9, 7, 1, 0, 0, 0]), 'Bash');
+    assert.equal(mainToolFamily([9, 7, 0, 0, 0, 0]), '');
   });
 });

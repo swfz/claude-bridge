@@ -321,7 +321,7 @@ function SessionList({ rows, empty, onOpen }) {
   return (
     <section className="analytics-block">
       <h3
-        title={`AI 稼働の多い順。分類は、調査 / 実装 / 対話（調査系と編集系のツールの数を比べる）と、一番多く呼んだツールの種類\n${BUSY_PARTS_TITLE}`}
+        title={`AI 稼働の多い順。分類は、調査 / 実装 / 対話（調査系と編集系のツールの数を比べる）と、調査・編集以外で一番多く呼んだツールの種類（Bash・MCP・サブエージェント・その他）\n${BUSY_PARTS_TITLE}`}
       >
         セッション
         {rows.length > 0 && <span className="analytics-count"> {rows.length} 件</span>}
