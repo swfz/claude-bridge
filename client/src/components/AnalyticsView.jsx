@@ -17,6 +17,7 @@ import {
   keyMs,
   longTurnsOf,
   matchesSlice,
+  mcpRows,
   modelRows,
   periodDays,
   presetPeriod,
@@ -444,6 +445,11 @@ export default function AnalyticsView({
     () => skillRows((shareMode ? summarizePeriod(visibleSessions, slice, period) : current)?.skills),
     [visibleSessions, slice, period, shareMode, current],
   );
+  // サーバー名・ツール名にもプロジェクトの名前が入りうるので、スキルと同じく共有モードではセンシティブ指定の分を除く
+  const mcp = useMemo(
+    () => mcpRows((shareMode ? summarizePeriod(visibleSessions, slice, period) : current)?.mcp),
+    [visibleSessions, slice, period, shareMode, current],
+  );
   const stretches = STRETCH_LABELS.map((label, i) => ({ key: label, label, value: current?.buckets[i] ?? 0 }));
   const models = modelRows(current?.models);
   const oneWeek = periodDays(period) === 7;
@@ -525,6 +531,15 @@ export default function AnalyticsView({
           items={skills}
           format={formatCount}
           empty={emptyText('使ったスキル')}
+        />
+        <BarList
+          tall
+          title="MCP の利用"
+          hint="MCP サーバーごとのツールの呼び出し回数。行にカーソルを置くとツール別の回数が出る。サブエージェントと claude -p の分も含む"
+          note={mcp.length > 0 ? `計 ${formatCount(mcp.reduce((sum, item) => sum + item.value, 0))} 回` : ''}
+          items={mcp}
+          format={formatCount}
+          empty={emptyText('使った MCP')}
         />
         <div className="analytics-stack">
           <BarList rows={5} title="1 指示の連続稼働" hint={STRETCH_TITLE} items={stretches} format={formatCount} />

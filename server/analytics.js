@@ -23,7 +23,8 @@ import { DATA_DIR } from './storage.js';
 // 2: turn_duration の無いターンも end_turn で終わったとみなす
 // 3: 承認だけの返事とスキルの利用を足す
 // 4: セッションのタイトルを足す
-const CACHE_VERSION = 4;
+// 5: MCP ツールの呼び出しを足す
+const CACHE_VERSION = 5;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
@@ -65,6 +66,8 @@ export function emptyEntry() {
     command: null,
     // スキルの利用: [ms, 名前, 人が打ったなら 1・Claude が呼んだなら 0]
     skills: [],
+    // MCP ツールの呼び出し: [ms, ツール名（mcp__<サーバー>__<ツール>）]
+    mcp: [],
     // 結果待ちのツール: id -> { wait, agent, commits }
     tools: {},
     // 日付 -> モデル -> トークン。advisor の分は「<モデル>|advisor」
@@ -194,6 +197,7 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
       if (block.name === 'Skill' && block.input?.skill) {
         entry.skills.push([ms, String(block.input.skill).replace(/^\//, ''), 0]);
       }
+      if (typeof block.name === 'string' && block.name.startsWith('mcp__')) entry.mcp.push([ms, block.name]);
     }
     countUsage(entry, record, ms);
     return;
@@ -295,6 +299,7 @@ const emptyDay = () => ({
   models: {},
   approvals: [],
   skills: {},
+  mcp: {},
 });
 
 // セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
@@ -352,6 +357,11 @@ function summarize(dir, files, activeSessions) {
       const cell = cellOf(session, localDateKey(new Date(ms)));
       const counts = (cell.skills[name] ||= [0, 0]);
       counts[byHuman ? 0 : 1] += 1;
+    }
+    for (const [ms, name] of entry.mcp) {
+      if (name in Object.prototype) continue;
+      const cell = cellOf(session, localDateKey(new Date(ms)));
+      cell.mcp[name] = (cell.mcp[name] || 0) + 1;
     }
     for (const ms of entry.commits) {
       const cell = cellOf(session, localDateKey(new Date(ms)));
