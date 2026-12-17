@@ -29,7 +29,8 @@ TUI に出る「番号つきの選択肢」をブラウザから選べるよう�
   - キャンセル: Escape。複数質問は Tab / Shift+Tab でタブ移動
 - **画面フォーマットの差**（パーサが吸収している）
   - AskUserQuestion は選択肢の上に `☐ 見出し`（複数選択・複数質問では `←  ☒ 見出し  ✔ Submit  →`）のタブ行が出る。multiSelect は各選択肢が `[ ]` / `[✔]`
-  - v2.1.340 以降は見出しが `Ask · 見出し`、v2.1.346 の複数質問は `Ask  見出し1   見出し2   Submit`（2 文字以上の空白区切り。今のタブは色でしか分からないので `checked` / `canPrev` / `canNext` は false）で、どちらも質問文が `│` ガター付き（`parseAskHeader()`）
+  - v2.1.340 以降は見出しが `Ask · 見出し`、v2.1.346 の複数質問は `Ask  見出し1   見出し2   Submit`（2 文字以上の空白区切り。今のタブは色でしか分からないので `canPrev` / `canNext` は false）で、どちらも質問文が `│` ガター付き（`parseAskHeader()`）。v2.1.348 では回答済みの見出しに ` ✔` が付くので、外して `checked: true` にする（それ以外は false）。multiSelect の選択肢の下には `Next` の行が出る（説明として拾わない）
+  - 狭いペインでは選択肢の説明が何行にも折り返す（v2.1.348 で 6 行、1. と 2. の間が 7 行）。選択肢群の切れ目は行数（`MAX_OPTION_GAP`）で見ているが、**番号の桁より深く字下げされた行は説明の続きとして数えない**（`optionGap()`。行数だけで見ると選択肢が 1 つしか取れず null になっていた）
   - permission プロンプトのフッターは `Esc to cancel · Tab to amend` で **`Enter to select` 行が無い**。上に diff（`╌` の破線）が出る
   - permission プロンプトはコマンド本文・diff・注記を `│` の左ガター付きで描く（v2.1.259 以降）。質問文から `─`/`━` の罫線までを `detail` として切り出し、`│` ガターを剥がしてカードに出す（`parseChoicePrompt` の `detail`）
   - Tab 後の確認画面（`Ready to submit your answers?`）には**フッター行が一切出ない**。そのため「フッター or `❯` カーソル or タブ行のどれかがある」を検出条件にしている

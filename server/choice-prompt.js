@@ -47,6 +47,7 @@ const ASK_HEADER_RE = /^Ask · (.+)$/;
 // v2.1.346 の複数質問は `Ask  見せ方   作業の範囲   Submit` のように、2 文字以上の空白区切りで
 // 見出しを並べた行を出す（☐ も · も無く、今のタブは色でしか分からない）。
 const ASK_TABS_RE = /^Ask\s{2,}(.+)$/;
+const ASK_DONE_RE = /^(.+?)\s+✔$/;
 const GUTTER_RE = /^│\s?/;
 
 // 選択肢行の間隔がこれ以上離れていたら別ブロックとみなす。
@@ -59,10 +60,11 @@ const isRule = (line) => RULE_RE.test(line.trim());
 function parseOptionLine(line) {
   const m = OPTION_RE.exec(line.trimEnd());
   if (!m) return null;
-  const [, , cursor, num, rest] = m;
+  const [, indent, cursor, num, rest] = m;
   const index = Number(num);
   if (!Number.isInteger(index) || index < 1 || index > 99) return null;
-  return { index, cursor: Boolean(cursor), text: rest.trim() };
+  // col は番号の桁位置。これより深く字下げされた行は、その選択肢の説明の続き
+  return { index, cursor: Boolean(cursor), text: rest.trim(), col: indent.length + (cursor ? cursor.length : 0) };
 }
 
 // `←  ☒ 好きな果物  ✔ Submit  →` / ` ☐ 好きな色` のタブ行を分解する
@@ -102,8 +104,12 @@ function parseAskHeader(line) {
   const hasSubmit = labels[labels.length - 1] === 'Submit';
   if (hasSubmit) labels.pop();
   if (labels.length === 0) return null;
+  // 回答済みの質問は見出しの後ろに ` ✔` が付く（v2.1.348）
   return {
-    items: labels.map((label) => ({ label, checked: false })),
+    items: labels.map((l) => {
+      const done = ASK_DONE_RE.exec(l);
+      return done ? { label: done[1], checked: true } : { label: l, checked: false };
+    }),
     hasSubmit,
     canPrev: false,
     canNext: false,
@@ -133,10 +139,24 @@ function findOptionBlock(lines) {
   for (let i = start + 1; i < found.length; i++) {
     const prev = block[block.length - 1];
     if (found[i].index !== prev.index + 1) break;
-    if (found[i].line - prev.line > MAX_OPTION_GAP) break;
+    if (optionGap(lines, prev, found[i]) > MAX_OPTION_GAP) break;
     block.push(found[i]);
   }
   return block;
+}
+
+// 2 つの選択肢行の間隔。番号の桁より深く字下げされた行（説明の続き）は数えない。
+// 狭いペインでは説明が何行にも折り返すので、行数だけで見ると同じ選択肢群が切れてしまう
+// （v2.1.348 で説明が 6 行に折り返し、1. と 2. の間が 7 行になった）。
+function optionGap(lines, prev, next) {
+  let gap = 1;
+  for (let i = prev.line + 1; i < next.line; i++) {
+    const line = lines[i];
+    const indent = line.length - line.trimStart().length;
+    if (line.trim() && indent > prev.col) continue;
+    gap++;
+  }
+  return gap;
 }
 
 // 選択肢行の直後から次の選択肢行までの間にある説明文を取る
@@ -147,7 +167,7 @@ function collectDescription(lines, from, to) {
     if (!text) continue;
     if (isRule(text)) continue;
     if (FOOTER_RE.test(text)) continue;
-    if (text === 'Submit') continue; // multiSelect の Submit 行は説明ではない
+    if (text === 'Submit' || text === 'Next') continue; // multiSelect の Submit / Next 行は説明ではない
     if (QUESTION_STOP_RE.test(text)) continue;
     parts.push(text);
   }

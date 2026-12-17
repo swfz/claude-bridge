@@ -895,3 +895,60 @@ describe('parseChoicePrompt: Ask の見出し並び＋│ ガターの質問（v
     assert.equal(p.tabs, null);
   });
 });
+
+// v2.1.348 の複数質問＋複数選択（狭いペイン）: 説明が 6 行に折り返して 1. と 2. の間が 7 行空く。
+// 回答済みの見出しに ` ✔`、選択肢の下に `Next` の行、フッターは小文字の `space to toggle`
+const ASK_MULTI_WRAPPED = `
+  Ran 1 shell command
+
+● 作る前に 2 つ確認させてください。
+
+${RULE}
+  Ask  対象 ✔   表示   Submit
+
+  │ 一覧の表示には何を出しますか？ いまの記録には細かい
+  │ 内訳が無いので、出せるのは下のどちらか（または両方）
+  │ です。
+  ❯ 1. [ ] 中身からの推定 (Recommended)
+           残っている記録を種類ごとに分け、文字数から量を
+           推定する。どれが場所を取っているか分かる。推定
+           できないものは「その他」にまとめる。説明が長い
+           ので狭いペインでは何行にも折り返す。ここで四行
+           目。ここで五行目。まだ続くので次の行に折り返し
+           て、ここで六行目になる
+    2. [ ] 記録そのまま
+           記録に残っている値をそのまま出す。値は正確だが
+           、何が場所を取っているかは分からない
+    3. [ ] Type something else
+       Next
+
+  ←/→ to switch · space to toggle · esc to cancel
+`;
+
+describe('parseChoicePrompt: 説明が長く折り返した複数選択（v2.1.348）', () => {
+  it('説明の折り返しで選択肢の間が空いても 1 つの選択肢群として読む', () => {
+    const p = parseChoicePrompt(ASK_MULTI_WRAPPED);
+    assert.equal(p.kind, 'question');
+    assert.equal(p.multiSelect, true);
+    assert.equal(p.options.length, 3);
+    assert.match(p.options[0].description, /^残っている記録を.*六行目になる$/);
+    assert.equal(p.options[2].freeText, true);
+    assert.equal(p.options[2].description, '');
+    assert.equal(p.question.split('\n')[0], '一覧の表示には何を出しますか？ いまの記録には細かい');
+  });
+
+  it('見出しの ✔ は回答済みとして checked にし、ラベルから外す', () => {
+    const p = parseChoicePrompt(ASK_MULTI_WRAPPED);
+    assert.deepEqual(p.tabs.items, [
+      { label: '対象', checked: true },
+      { label: '表示', checked: false },
+    ]);
+    assert.equal(p.tabs.hasSubmit, true);
+  });
+
+  it('字下げの無い行が挟まれば、従来どおり間隔の上限で切る', () => {
+    const filler = Array.from({ length: 7 }, (_, i) => `  会話の行 ${i}`).join('\n');
+    const p = parseChoicePrompt(`  ❯ 1. 一つ目\n${filler}\n    2. 二つ目\n  Enter to select`);
+    assert.equal(p, null);
+  });
+});
