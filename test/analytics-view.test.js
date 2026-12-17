@@ -21,6 +21,8 @@ import {
   skillRows,
   summarizePeriod,
   weekHeatLevel,
+  mcpRows,
+  splitMcpName,
 } from '../client/src/utils/analytics.js';
 import { openSessionTarget } from '../client/src/utils/openSession.js';
 
@@ -121,6 +123,7 @@ describe('使い方の絞り込み', () => {
       approvals: 1,
       approvalList: [['merge', min]],
       skills: { deliver: [2, 5] },
+      mcp: {},
     });
     assert.equal(summarizePeriod(undefined, { launch: 'all', project: '' }, WEEK), null);
   });
@@ -346,5 +349,37 @@ describe('openSessionTarget', () => {
     assert.deepEqual(open([], [{ sessionId: 's' }]), [
       ['readonly', { claudeSessionId: 's', name: 't', cwd: '/c', projectDir: 'p' }],
     ]);
+  });
+});
+
+describe('mcpRows', () => {
+  it('サーバーごとにまとめ、ツール別の回数を title に出す', () => {
+    const rows = mcpRows({
+      mcp__claude_ai_Adways_BigQuery_MCP__execute_sql_readonly: 5,
+      mcp__claude_ai_Adways_BigQuery_MCP__get_table_info: 2,
+      mcp__plugin_slack_slack__slack_send_message: 7,
+      mcp__datadog__search_datadog_logs: 1,
+      mcp__claude_ai_Slack__slack_search: 3,
+    });
+    assert.deepEqual(
+      rows.map((row) => [row.key, row.label, row.value]),
+      [
+        ['claude_ai_Adways_BigQuery_MCP', 'Adways_BigQuery_MCP', 7],
+        ['plugin_slack_slack', 'slack（プラグイン）', 7],
+        ['claude_ai_Slack', 'Slack（claude.ai）', 3],
+        ['datadog', 'datadog', 1],
+      ],
+    );
+    assert.equal(rows[0].title, 'claude_ai_Adways_BigQuery_MCP\nexecute_sql_readonly 5 回\nget_table_info 2 回');
+    assert.deepEqual(mcpRows(undefined), []);
+  });
+
+  it('ツールが 10 種類を超えたら残りは種類の数だけ出す', () => {
+    const calls = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`mcp__s__t${i}`, 20 - i]));
+    assert.equal(mcpRows(calls)[0].title.split('\n').at(-1), 'ほか 2 種類');
+  });
+
+  it('ツール名の区切りが無い名前はサーバーだけにする', () => {
+    assert.deepEqual(splitMcpName('mcp__odd'), ['odd', '']);
   });
 });

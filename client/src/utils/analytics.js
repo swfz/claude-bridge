@@ -120,6 +120,7 @@ export function summarizePeriod(sessions, slice, period) {
     models: {},
     approvalList: [],
     skills: {},
+    mcp: {},
   };
   for (const session of sessions) {
     if (!matchesSlice(session, slice)) continue;
@@ -139,6 +140,7 @@ export function summarizePeriod(sessions, slice, period) {
         counts[0] += human;
         counts[1] += claude;
       }
+      for (const [name, count] of Object.entries(day.mcp || {})) total.mcp[name] = (total.mcp[name] || 0) + count;
       for (const [model, tokens] of Object.entries(day.models)) {
         total.models[model] = (total.models[model] || 0) + tokens;
         if (!model.endsWith('|advisor')) total.tokens += tokens;
@@ -277,6 +279,49 @@ export function skillRows(skills) {
       value: human + claude,
       title: `${name}\n自分で呼んだ ${human} 回・Claude が呼んだ ${claude} 回`,
     }))
+    .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+}
+
+// MCP のツール名（mcp__<サーバー>__<ツール>）をサーバーとツールに分ける。サーバー名に _ が入るので最後の __ で切る
+export function splitMcpName(name) {
+  const rest = name.replace(/^mcp__/, '');
+  const at = rest.lastIndexOf('__');
+  return at > 0 ? [rest.slice(0, at), rest.slice(at + 2)] : [rest, ''];
+}
+
+// 表示用のサーバー名と経路。claude.ai のコネクタ（claude_ai_）とプラグイン（plugin_<プラグイン>_）の前置きを外す
+function mcpServerName(server) {
+  const connector = server.match(/^claude_ai_(.+)$/);
+  if (connector) return [connector[1], 'claude.ai'];
+  const plugin = server.match(/^plugin_[^_]+_(.+)$/);
+  return plugin ? [plugin[1], 'プラグイン'] : [server, ''];
+}
+
+const MCP_TOOLS_IN_TITLE = 10;
+
+// MCP サーバー別の呼び出し回数（多い順・全件）。title にツール別の回数（多い順に 10 件まで）
+export function mcpRows(calls) {
+  const servers = new Map();
+  for (const [name, count] of Object.entries(calls || {})) {
+    const [server, tool] = splitMcpName(name);
+    const item = servers.get(server) || { key: server, name: mcpServerName(server), value: 0, tools: [] };
+    item.value += count;
+    item.tools.push([tool, count]);
+    servers.set(server, item);
+  }
+  // 同じサービスの別経路（slack のプラグインと claude.ai の Slack など）は名前がぶつかるので、そのときだけ経路を添える。
+  // 常に添えると長くなり、名前の方が欄の幅で切れる
+  const nameCounts = new Map();
+  for (const { name } of servers.values())
+    nameCounts.set(name[0].toLowerCase(), (nameCounts.get(name[0].toLowerCase()) || 0) + 1);
+  return [...servers.values()]
+    .map(({ tools, name: [name, via], ...item }) => {
+      const label = via && nameCounts.get(name.toLowerCase()) > 1 ? `${name}（${via}）` : name;
+      const sorted = tools.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      const lines = sorted.slice(0, MCP_TOOLS_IN_TITLE).map(([tool, count]) => `${tool} ${count} 回`);
+      if (sorted.length > MCP_TOOLS_IN_TITLE) lines.push(`ほか ${sorted.length - MCP_TOOLS_IN_TITLE} 種類`);
+      return { ...item, label, title: [item.key, ...lines].join('\n') };
+    })
     .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
 }
 

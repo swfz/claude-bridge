@@ -79,11 +79,12 @@ body.light-mode .analytics-date {
   border-color: var(--warning);
 }
 
+/* 項目の少ない 3 つ（連続稼働・トークン・承認）は、項目の多い 3 つの下の行に横に並べる */
 .analytics-stack {
-  min-width: 0;
+  display: contents;
 }
 
-/* 項目の多い 2 つは、3 つ重ねた列（.analytics-stack）と同じ高さにして中をスクロールさせる */
+/* 項目の多い 3 つは、高さを固定して中をスクロールさせる */
 .analytics-blocks .analytics-block.tall {
   display: flex;
   flex-direction: column;
@@ -304,7 +305,8 @@ body.light-mode .analytics-heat-row[data-metric='approvals'] {
 
 .analytics-blocks {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  /* 列は最大 3 つ（項目の多い 3 つと少ない 3 つを、上下の行に分けて揃えるため）。狭ければ 280px を下限に減らす */
+  grid-template-columns: repeat(auto-fit, minmax(max(280px, calc((100% - 64px) / 3)), 1fr));
   gap: 8px 32px;
 }
 

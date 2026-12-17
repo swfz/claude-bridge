@@ -258,6 +258,33 @@ describe('getAnalytics', () => {
     assert.deepEqual(data.sessions[0].days['2026-11-18'].skills, { commit: [0, 1] });
   });
 
+  it('MCP ツールの呼び出しをツール名ごとに数える（サブエージェントの分も親に足す）', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
+    const dir = join(root, 'projects');
+    const sub = join(dir, '-p', 'sess-1', 'subagents');
+    await mkdir(sub, { recursive: true });
+    await writeFile(
+      join(dir, '-p', 'sess-1.jsonl'),
+      jsonl([
+        prompt(0),
+        call(1, 'a', 'mcp__datadog__search_logs'),
+        call(2, 'b', 'mcp__datadog__search_logs'),
+        call(3, 'c', 'Bash'),
+      ]),
+    );
+    await writeFile(join(sub, 'agent-x.jsonl'), jsonl([prompt(1), call(4, 'd', 'mcp__claude_ai_X__run')]));
+    const data = await getAnalytics({
+      dir,
+      cacheFile: join(root, 'c.json'),
+      activityCacheFile: join(root, 'a.json'),
+      now: BASE + 60 * MIN,
+    });
+    assert.deepEqual(data.sessions[0].days['2026-11-18'].mcp, {
+      mcp__datadog__search_logs: 2,
+      mcp__claude_ai_X__run: 1,
+    });
+  });
+
   it('サブエージェントのトークンと稼働は親のセッションに足す', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
     const dir = join(root, 'projects');
