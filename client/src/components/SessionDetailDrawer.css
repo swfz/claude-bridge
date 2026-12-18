@@ -320,6 +320,10 @@
   height: 20px;
 }
 
+.insight-timeline-label .insight-status {
+  margin-right: 6px;
+}
+
 .insight-timeline-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -335,13 +339,14 @@
 }
 
 /* 量ではなく区間なので中立色。実行中だけ稼働中の緑 */
+/* 棒の色はサブエージェントの種別（--series は .series-N で決まる） */
 .insight-timeline-bar {
   position: absolute;
   top: 0;
   bottom: 0;
   min-width: 2px;
   border-radius: 2px;
-  background: var(--text-secondary);
+  background: var(--series, var(--text-secondary));
 }
 
 .insight-timeline-break {
@@ -353,20 +358,69 @@
   opacity: 0.6;
 }
 
-.insight-timeline-bar.running {
-  background: var(--success);
-}
-
-/* 背景（親は先に進んだ）は枠だけ、前景（親が待っていた）と不明は塗り。色は意味（実行中）に取っておく。
-   .running より後に置いて、背景の塗りを消す */
+/* 背景（親は先に進んだ）は枠＋薄い塗り、前景（親が待っていた）と不明は塗り。実行中は行頭の緑のドットで示す */
 .insight-timeline-bar.background {
-  background: transparent;
-  border: 1px solid var(--text-secondary);
+  background: color-mix(in srgb, var(--series, var(--text-secondary)) 22%, transparent);
+  border: 1px solid var(--series, var(--text-secondary));
   box-sizing: border-box;
 }
 
-.insight-timeline-bar.running.background {
-  border-color: var(--success);
+/* 系列色の割り当て（タイムライン・一覧の印・内訳の棒で共通）。0 は中立色 */
+.session-detail .series-0 {
+  --series: var(--text-secondary);
+}
+
+.session-detail .series-1 {
+  --series: var(--series-1);
+}
+
+.session-detail .series-2 {
+  --series: var(--series-2);
+}
+
+.session-detail .series-3 {
+  --series: var(--series-3);
+}
+
+.session-detail .series-4 {
+  --series: var(--series-4);
+}
+
+.session-detail .series-5 {
+  --series: var(--series-5);
+}
+
+.insight-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--series);
+  vertical-align: middle;
+}
+
+/* 内訳の全体に占める割合の帯 */
+.insight-stack {
+  display: flex;
+  height: 10px;
+  margin-bottom: 8px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.insight-stack > span {
+  height: 100%;
+  background: var(--series);
+}
+
+.insight-stack > span.series-0 {
+  opacity: 0.5;
+}
+
+.insight-stack > span + span {
+  border-left: 1px solid var(--bg-primary);
 }
 
 .insight-agents {
@@ -491,8 +545,11 @@
   height: 100%;
   min-width: 1px;
   border-radius: 2px;
-  background: var(--text-secondary);
-  opacity: 0.7;
+  background: var(--series, var(--text-secondary));
+}
+
+.insight-bar-fill.series-0 {
+  opacity: 0.5;
 }
 
 .insight-bar-value {
@@ -513,9 +570,14 @@
   stroke-dasharray: 4 4;
 }
 
+.insight-trend-area {
+  fill: color-mix(in srgb, var(--series-2) 18%, transparent);
+  stroke: none;
+}
+
 .insight-trend-line {
   fill: none;
-  stroke: var(--text-primary);
+  stroke: var(--series-2);
   stroke-width: 1.5;
   vector-effect: non-scaling-stroke;
 }

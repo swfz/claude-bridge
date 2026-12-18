@@ -206,3 +206,23 @@ body.light-mode {
 .markdown-alert-caution .markdown-alert-title {
   color: var(--accent);
 }
+
+/* Analytics 画面の系列色（デザインシステム shell の series-1〜5）。セッション詳細はホームからも開くので、
+   画面ごとの CSS ではなくここに置く（AnalyticsView を遅延読み込みにしても色が消えないように） */
+.analytics-view,
+.session-detail {
+  --series-1: #f0508a;
+  --series-2: #4f8fdc;
+  --series-3: #c98a3a;
+  --series-4: #2fa8b3;
+  --series-5: #9478e6;
+}
+
+body.light-mode .analytics-view,
+body.light-mode .session-detail {
+  --series-1: #e23f7a;
+  --series-2: #4a82cb;
+  --series-3: #b8781a;
+  --series-4: #0e9aa7;
+  --series-5: #7c5cc4;
+}

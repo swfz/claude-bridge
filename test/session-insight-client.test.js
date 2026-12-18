@@ -4,6 +4,8 @@ import {
   TIMELINE_GAP_MS,
   agentTokenTotal,
   agentToolSummary,
+  agentTypeSeries,
+  breakdownSeries,
   launchModeLabel,
   nestDepth,
   breakdownTitle,
@@ -123,5 +125,43 @@ describe('サブエージェントの表の整形', () => {
       [0, 1, 2, 2],
     );
     assert.equal(nestDepth({ parentAgentId: 'missing' }, byId), 0);
+  });
+});
+
+describe('系列色の割り当て', () => {
+  it('種別は出てきた順に 1〜5 を割り当て、6 種類目から巡回する', () => {
+    const agents = ['a', 'b', 'a', 'c', 'd', 'e', 'f', undefined].map((agentType) => ({ agentType }));
+    assert.deepEqual(
+      [...agentTypeSeries(agents)],
+      [
+        ['a', 1],
+        ['b', 2],
+        ['c', 3],
+        ['d', 4],
+        ['e', 5],
+        ['f', 1],
+        ['agent', 2],
+      ],
+    );
+    assert.equal(agentTypeSeries(undefined).size, 0);
+  });
+
+  it('内訳は性質の近いものを同じ色にし、中身でないものは中立色', () => {
+    assert.deepEqual(
+      [
+        'Claude の応答',
+        'ツールの結果: Read',
+        'ツールの結果（不明）',
+        '人の指示',
+        'スキル・通知など',
+        'MCP: slack',
+        'サブエージェントの報告',
+        '固定部分',
+        '添付・リマインダー',
+        '圧縮の要約',
+        'その他（推定できない分）',
+      ].map(breakdownSeries),
+      [1, 2, 2, 3, 3, 4, 5, 0, 0, 0, 0],
+    );
   });
 });

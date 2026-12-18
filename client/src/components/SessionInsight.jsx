@@ -3,6 +3,8 @@ import { shortModelName } from '../utils/modelLabel.js';
 import { useMemo } from 'react';
 import {
   agentTokenTotal,
+  agentTypeSeries,
+  breakdownSeries,
   agentToolSummary,
   breakdownTitle,
   formatClock,
@@ -20,6 +22,9 @@ export function SubagentPanel({ insight }) {
   const { subagents } = insight;
   const scale = useMemo(() => timelineScale(subagents), [subagents]);
   const byId = useMemo(() => new Map(subagents.map((agent) => [agent.agentId, agent])), [subagents]);
+  // 種別ごとの色（タイムラインの棒と一覧の印で同じ色）
+  const seriesOf = useMemo(() => agentTypeSeries(subagents), [subagents]);
+  const seriesClass = (agent) => `series-${seriesOf.get(agent.agentType || 'agent')}`;
   // 入れ子の子は、親の種別・内容を title に出し、種別の前に深さぶん「↳」を付ける
   const nestOf = (agent) => {
     const depth = nestDepth(agent, byId);
@@ -35,7 +40,7 @@ export function SubagentPanel({ insight }) {
       <div className="insight-timeline" role="list" aria-label="サブエージェントのタイムライン">
         <div className="insight-timeline-axis">
           <span>{formatClock(scale?.startMs)}</span>
-          <span>塗り: 前景 / 枠: 背景</span>
+          <span>色: 種別 · 塗り: 前景 / 枠: 背景</span>
           <span>{formatClock(scale?.endMs, scale?.startMs)}</span>
         </div>
         {subagents.map((agent) => {
@@ -48,6 +53,10 @@ export function SubagentPanel({ insight }) {
               title={`${agent.description || agent.agentType}\n${formatClock(agent.startMs)} 〜 ${formatClock(agent.endMs, agent.startMs)}（${agent.startMs === null ? '—' : formatSpan(agent.endMs - agent.startMs)}・${launchModeLabel(agent.background)}）${nestOf(agent).title}`}
             >
               <span className="insight-timeline-label">
+                <span
+                  className={`insight-status${agent.status === 'running' ? ' running' : ''}`}
+                  title={agent.status === 'running' ? '実行中' : '完了'}
+                />
                 {nestOf(agent).prefix}
                 {agent.agentType || 'agent'}
               </span>
@@ -62,7 +71,7 @@ export function SubagentPanel({ insight }) {
                 ))}
                 {bar && (
                   <span
-                    className={`insight-timeline-bar${agent.status === 'running' ? ' running' : ''}${agent.background === true ? ' background' : ''}`}
+                    className={`insight-timeline-bar ${seriesClass(agent)}${agent.background === true ? ' background' : ''}`}
                     style={{ left: `${bar.left}%`, width: `${bar.width}%` }}
                   />
                 )}
@@ -85,6 +94,7 @@ export function SubagentPanel({ insight }) {
                 />
                 <span className="insight-agent-type" title={`${agent.agentType || 'agent'}${nest.title}`}>
                   {nest.prefix}
+                  <span className={`insight-swatch ${seriesClass(agent)}`} />
                   {agent.agentType || 'agent'}
                 </span>
                 <span className="insight-agent-desc" title={agent.description}>
@@ -138,9 +148,9 @@ export function ContextPanel({ insight }) {
   const total = current.contextTokens;
   const max = Math.max(...breakdown.map((row) => row.tokens), 1);
   const cache = [
-    ['キャッシュ読み込み', current.cacheReadTokens, '前の応答までに送った分のうち、キャッシュから読んだ量'],
-    ['キャッシュ書き込み', current.cacheCreationTokens, '今回新しくキャッシュに書いた量（前の応答から増えた分）'],
-    ['キャッシュなし', current.inputTokens, 'キャッシュを使わずに送った量'],
+    ['キャッシュ読み込み', current.cacheReadTokens, '前の応答までに送った分のうち、キャッシュから読んだ量', 2],
+    ['キャッシュ書き込み', current.cacheCreationTokens, '今回新しくキャッシュに書いた量（前の応答から増えた分）', 3],
+    ['キャッシュなし', current.inputTokens, 'キャッシュを使わずに送った量', 4],
   ];
   return (
     <div className="insight-section">
@@ -160,11 +170,11 @@ export function ContextPanel({ insight }) {
 
       <h4 title="直近の応答の usage に書かれた値そのまま">入力の内訳（記録どおり）</h4>
       <div className="insight-bars">
-        {cache.map(([label, tokens, title]) => (
+        {cache.map(([label, tokens, title, series]) => (
           <div key={label} className="insight-bar-row" title={title}>
             <span className="insight-bar-label">{label}</span>
             <span className="insight-bar-track">
-              <span className="insight-bar-fill" style={{ width: `${(tokens / total) * 100}%` }} />
+              <span className={`insight-bar-fill series-${series}`} style={{ width: `${(tokens / total) * 100}%` }} />
             </span>
             <span className="insight-bar-value">{formatTokens(tokens)}</span>
           </div>
@@ -180,6 +190,10 @@ export function ContextPanel({ insight }) {
         aria-label="コンテキスト使用率の推移"
       >
         <line x1="0" x2={TREND_WIDTH} y1={TREND_HEIGHT / 2} y2={TREND_HEIGHT / 2} className="insight-trend-guide" />
+        <polygon
+          points={`0,${TREND_HEIGHT} ${trendPoints(trend, TREND_WIDTH, TREND_HEIGHT)} ${TREND_WIDTH},${TREND_HEIGHT}`}
+          className="insight-trend-area"
+        />
         <polyline points={trendPoints(trend, TREND_WIDTH, TREND_HEIGHT)} className="insight-trend-line" />
       </svg>
       <div className="insight-timeline-axis">
@@ -196,12 +210,26 @@ export function ContextPanel({ insight }) {
       >
         中身の内訳（推定）
       </h4>
+      {/* 全体に占める割合の帯。並びは下の一覧と同じ */}
+      <div className="insight-stack" aria-hidden="true">
+        {breakdown.map((row) => (
+          <span
+            key={row.key}
+            className={`series-${breakdownSeries(row.key)}`}
+            style={{ width: `${(row.tokens / total) * 100}%` }}
+            title={`${row.key} ${formatTokens(row.tokens)}`}
+          />
+        ))}
+      </div>
       <div className="insight-bars">
         {breakdown.map((row) => (
           <div key={row.key} className="insight-bar-row" title={breakdownTitle(row.key)}>
             <span className="insight-bar-label">{row.key}</span>
             <span className="insight-bar-track">
-              <span className="insight-bar-fill" style={{ width: `${(row.tokens / max) * 100}%` }} />
+              <span
+                className={`insight-bar-fill series-${breakdownSeries(row.key)}`}
+                style={{ width: `${(row.tokens / max) * 100}%` }}
+              />
             </span>
             <span className="insight-bar-value">
               {formatTokens(row.tokens)} · {Math.round((row.tokens / total) * 100)}%
