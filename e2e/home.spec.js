@@ -245,6 +245,8 @@ test.describe('ホーム画面', () => {
       models: {},
       approvals: [['merge', 120_000]],
       skills: { deliver: [1, 2] },
+      skillListing: { s1: 2 },
+      skillExec: { deliver: [300, 3] },
     });
     const session = (sessionId, project, headless, day) => ({
       sessionId,
@@ -269,6 +271,7 @@ test.describe('ホーム画面', () => {
               old,
             ],
             longTurns: [],
+            skillListings: { s1: { deliver: 40, blog: 100, idle: 10 } },
             generatedAt: '2026-08-10T09:30:00.000Z',
           }),
         );
@@ -296,6 +299,24 @@ test.describe('ホーム画面', () => {
       view.locator('.analytics-block').filter({ has: page.getByRole('heading', { name: title }) });
     await expect(block('承認だけの返事')).toContainText('指示の 50.0% · 返すまで中央値 2.0分');
     await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('6');
+
+    // スキルのコスパ: 既定は比の小さい順（未使用が先）。見出しのクリックで並べ替え、表の高さは変わらない
+    const cost = block('スキルのコスパ');
+    const costNames = cost.locator('.skill-cost-body .skill-cost-row .name');
+    await expect(costNames).toHaveText(['blog', 'idle', 'deliver']);
+    await expect(cost.locator('.analytics-note')).toContainText('未使用 2 件 · 440（一覧の 73.3%）');
+    await expect(cost.locator('.skill-cost-row', { hasText: 'deliver' }).locator('.ratio')).toHaveText('3.75');
+    // クリックで表までスクロールするので、高さと幅で比べる
+    const tableSize = async () => {
+      const { width, height } = await cost.locator('.skill-cost-table').boundingBox();
+      return { width, height };
+    };
+    const tableBox = await tableSize();
+    await cost.getByRole('columnheader', { name: /^常駐/ }).click();
+    await expect(costNames).toHaveText(['blog', 'deliver', 'idle']);
+    await cost.getByRole('columnheader', { name: /^常駐/ }).click();
+    await expect(costNames).toHaveText(['idle', 'deliver', 'blog']);
+    expect(await tableSize()).toEqual(tableBox);
 
     // 一番上の期間を全期間にすると、数字と内訳が揃って変わり、位置は変わらない
     const period = view.getByRole('group', { name: '期間', exact: true });

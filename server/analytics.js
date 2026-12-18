@@ -12,6 +12,7 @@ import { approvalKindOf, askKindOf } from './approvals.js';
 import { EDIT_TOOLS, RESEARCH_TOOLS, collectJsonlFiles, getSessionActiveMs, localDateKey } from './activity-heatmap.js';
 import { parseCommitSubjects, turnPrompt } from './session-turns.js';
 import { snippetText, userPrompt } from './session-summary.js';
+import { addSkillCost, emptySkillContext, trackSkillContext } from './skill-cost.js';
 import { DATA_DIR } from './storage.js';
 
 // Analytics 画面の集計。「1 回の指示で Claude がどれだけ走れたか」（連続稼働時間）を軸に、
@@ -25,7 +26,8 @@ import { DATA_DIR } from './storage.js';
 // 4: セッションのタイトルを足す
 // 5: MCP ツールの呼び出しを足す
 // 6: ツールの種類別の回数を足す
-const CACHE_VERSION = 6;
+// 7: スキルの常駐（一覧）と実行（本文）の推定トークンを足す
+const CACHE_VERSION = 7;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
@@ -47,6 +49,9 @@ const LINE_MARKERS = [
   '"type":"pr-link"',
   '"type":"ai-title"',
   '"type":"custom-title"',
+  // 添付のうちスキルの一覧と、圧縮の後に入れ直された本文だけ読む（skill-cost.js）
+  '"skill_listing"',
+  '"invoked_skills"',
 ];
 
 export function emptyEntry() {
@@ -78,6 +83,10 @@ export function emptyEntry() {
     lastUsageKey: null,
     commits: [],
     prs: {},
+    // 今の会話に載っているスキルの一覧（listings のキー）と本文（skill-cost.js）
+    skillCtx: emptySkillContext(),
+    // 日付 -> { listing: { 一覧のキー: リクエスト数 }, exec: { スキル名: [推定トークン, リクエスト数] } }
+    skillCost: {},
   };
 }
 
@@ -144,6 +153,7 @@ function countUsage(entry, record, ms) {
   entry.lastUsageKey = key;
   const date = localDateKey(new Date(ms));
   addTokens(entry, date, model, usage);
+  addSkillCost(entry, date);
   // advisor の分は最上位の usage に含まれず、iterations にだけ書かれる
   for (const iteration of usage.iterations || []) {
     if (iteration?.type === 'advisor_message') addTokens(entry, date, `${iteration.model || '?'}|advisor`, iteration);
@@ -171,10 +181,13 @@ function rememberTool(entry, block) {
 
 const titleText = (text) => snippetText(text).slice(0, TITLE_MAX);
 
-// 1 レコードを集計に足す。sub はサブエージェントの JSONL（先頭の指示は親が渡したタスクなので数えない）
-export function accumulateRecord(record, entry, { sub = false } = {}) {
+// 1 レコードを集計に足す。sub はサブエージェントの JSONL（先頭の指示は親が渡したタスクなので数えない）。
+// listings はスキルの一覧の表（キー -> { スキル名: 推定トークン }）で、ファイルをまたいで共有する
+export function accumulateRecord(record, entry, { sub = false, listings = {} } = {}) {
+  if (!record) return;
+  if (trackSkillContext(entry, record, listings)) return;
   // /branch が複製した行は元のセッションで数える
-  if (!record || record.forkedFrom) return;
+  if (record.forkedFrom) return;
   if (entry.headless === null && record.entrypoint) entry.headless = String(record.entrypoint).startsWith('sdk');
   if (!entry.cwd && record.cwd) entry.cwd = record.cwd;
   // タイトルの行には timestamp が無い。何度か書かれるので最後のものを使う
@@ -285,19 +298,32 @@ async function scanFrom(path, entry, options) {
 function loadCache(cacheFile) {
   try {
     const cache = JSON.parse(readFileSync(cacheFile, 'utf-8'));
-    if (cache?.version === CACHE_VERSION && cache.files) return cache.files;
+    if (cache?.version === CACHE_VERSION && cache.files) return { files: cache.files, listings: cache.listings || {} };
   } catch {
     // 無い・壊れているときは作り直す
   }
-  return {};
+  return { files: {}, listings: {} };
+}
+
+// どのファイルからも使われなくなった一覧を除く
+function usedListings(files, listings) {
+  const used = {};
+  for (const entry of Object.values(files)) {
+    const sigs = [
+      entry.skillCtx?.sig,
+      ...Object.values(entry.skillCost || {}).flatMap((day) => Object.keys(day.listing)),
+    ];
+    for (const sig of sigs) if (sig && listings[sig]) used[sig] = listings[sig];
+  }
+  return used;
 }
 
 // 長い指示の冒頭を含むので、本人だけが読めるようにする
-function saveCache(cacheFile, files) {
+function saveCache(cacheFile, files, listings) {
   try {
     mkdirSync(dirname(cacheFile), { recursive: true });
     const tmp = `${cacheFile}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ version: CACHE_VERSION, files }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ version: CACHE_VERSION, files, listings }), { mode: 0o600 });
     renameSync(tmp, cacheFile);
   } catch (err) {
     // キャッシュが無くても次回また走査すれば出せる
@@ -318,11 +344,15 @@ const emptyDay = () => ({
   skills: {},
   mcp: {},
   tools: TOOL_FAMILIES.map(() => 0),
+  // スキルの一覧のキー -> 載せて送ったリクエスト数（一覧の中身は skillListings）
+  skillListing: {},
+  // スキル名 -> [本文の推定トークン × リクエスト数, リクエスト数]
+  skillExec: {},
 });
 
 // セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
 // 足し合わせられない中央値などはここでは出さない
-function summarize(dir, files, activeSessions) {
+function summarize(dir, files, activeSessions, listings = {}) {
   const sessions = new Map();
   const sessionOf = (sessionId, projectDir) => {
     let session = sessions.get(sessionId);
@@ -335,6 +365,8 @@ function summarize(dir, files, activeSessions) {
   const cellOf = (session, date) => (session.days[date] ||= emptyDay());
   const longTurns = { interactive: [], headless: [] };
   const prs = new Map();
+  // 画面に送るスキルの一覧（どれかのセッション × 日で使われたものだけ）
+  const skillListings = {};
 
   // 本体を先に見る（cwd と対話 / claude -p の別は本体のものを使う）
   const entries = Object.entries(files)
@@ -394,6 +426,20 @@ function summarize(dir, files, activeSessions) {
     for (const [url, ms] of Object.entries(entry.prs)) {
       if (!(prs.get(url)?.ms <= ms)) prs.set(url, { ms, session });
     }
+    for (const [date, { listing, exec }] of Object.entries(entry.skillCost || {})) {
+      const cell = cellOf(session, date);
+      for (const [sig, count] of Object.entries(listing)) {
+        if (!listings[sig]) continue;
+        cell.skillListing[sig] = (cell.skillListing[sig] || 0) + count;
+        skillListings[sig] = listings[sig];
+      }
+      for (const [name, [tokens, count]] of Object.entries(exec)) {
+        if (name in Object.prototype) continue;
+        const cost = (cell.skillExec[name] ||= [0, 0]);
+        cost[0] += tokens;
+        cost[1] += count;
+      }
+    }
     for (const [date, models] of Object.entries(entry.tokens)) {
       const cell = cellOf(session, date);
       for (const [model, tokens] of Object.entries(models)) cell.models[model] = (cell.models[model] || 0) + tokens;
@@ -420,11 +466,12 @@ function summarize(dir, files, activeSessions) {
     longTurns: Object.values(longTurns).flatMap((turns) =>
       turns.sort((a, b) => b.startMs - a.startMs).slice(0, LONG_TURNS_MAX),
     ),
+    skillListings,
   };
 }
 
 async function refresh({ dir, cacheFile }) {
-  const cached = loadCache(cacheFile);
+  const { files: cached, listings } = loadCache(cacheFile);
   const files = {};
   for (const file of collectJsonlFiles(dir)) {
     let entry = cached[file.path];
@@ -432,7 +479,10 @@ async function refresh({ dir, cacheFile }) {
     if (!entry || entry.offset > file.size) entry = emptyEntry();
     if (entry.offset < file.size) {
       try {
-        entry.offset = await scanFrom(file.path, entry, { sub: file.path.includes(`${sep}subagents${sep}`) });
+        entry.offset = await scanFrom(file.path, entry, {
+          sub: file.path.includes(`${sep}subagents${sep}`),
+          listings,
+        });
       } catch {
         // 途中まで足した集計を残すと次回二重に数えるので、捨てて次回先頭から読む
         continue;
@@ -440,8 +490,9 @@ async function refresh({ dir, cacheFile }) {
     }
     files[file.path] = entry;
   }
-  saveCache(cacheFile, files);
-  return files;
+  const used = usedListings(files, listings);
+  saveCache(cacheFile, files, used);
+  return { files, listings: used };
 }
 
 let inflight = null;
@@ -456,9 +507,9 @@ export async function getAnalytics({
   inflight ||= refresh({ dir, cacheFile }).finally(() => {
     inflight = null;
   });
-  const [files, activeSessions] = await Promise.all([
+  const [{ files, listings }, activeSessions] = await Promise.all([
     inflight,
     getSessionActiveMs({ dir, cacheFile: activityCacheFile }),
   ]);
-  return { ...summarize(dir, files, activeSessions), generatedAt: new Date(now).toISOString() };
+  return { ...summarize(dir, files, activeSessions, listings), generatedAt: new Date(now).toISOString() };
 }

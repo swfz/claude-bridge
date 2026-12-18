@@ -779,6 +779,7 @@ export default function App() {
         from: msg.from || null,
         sessions: msg.sessions || [],
         longTurns: msg.longTurns || [],
+        skillListings: msg.skillListings || {},
         generatedAt: msg.generatedAt,
       });
       setAnalyticsLoading(false);

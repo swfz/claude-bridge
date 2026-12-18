@@ -26,6 +26,7 @@ import {
   projectOptions,
   sessionRows,
   shiftPeriod,
+  skillCostRows,
   skillRows,
   sumBusyParts,
   summarizePeriod,
@@ -44,6 +45,7 @@ import {
 import { isSensitive, splitSensitive } from '../utils/sensitiveSessions.js';
 import { openSessionTarget } from '../utils/openSession.js';
 import CalendarView from './CalendarView.jsx';
+import SkillCostTable from './SkillCostTable.jsx';
 import SessionDetailDrawer from './SessionDetailDrawer.jsx';
 import './AnalyticsView.css';
 
@@ -497,6 +499,12 @@ export default function AnalyticsView({
     () => mcpRows((shareMode ? summarizePeriod(visibleSessions, slice, period) : current)?.mcp),
     [visibleSessions, slice, period, shareMode, current],
   );
+  // スキル名にはプロジェクトの名前が入ることがあるので、スキルの利用と同じく共有モードではセンシティブ指定の分を除く
+  const skillCost = useMemo(
+    () =>
+      skillCostRows(shareMode ? summarizePeriod(visibleSessions, slice, period) : current, analytics?.skillListings),
+    [visibleSessions, slice, period, shareMode, current, analytics],
+  );
   const stretches = STRETCH_LABELS.map((label, i) => ({ key: label, label, value: current?.buckets[i] ?? 0 }));
   const models = modelRows(current?.models);
   const oneWeek = periodDays(period) === 7;
@@ -602,6 +610,8 @@ export default function AnalyticsView({
           />
         </div>
       </div>
+
+      <SkillCostTable data={skillCost} empty={emptyText('一覧に載ったスキル')} />
 
       <SessionList
         rows={sessionList}
