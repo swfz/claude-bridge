@@ -504,3 +504,106 @@ body.light-mode .analytics-heat-row[data-metric='approvals'] {
 .analytics-session-more {
   padding: 8px 4px;
 }
+
+/* 週ごとの自律度。ヒートマップと同じ 12 週を 1 行ずつ。未取得でも行の高さは同じ */
+.analytics-autonomy-row {
+  display: grid;
+  grid-template-columns: 64px 64px 64px 80px minmax(0, 1fr) minmax(0, 1fr) 44px;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  height: 22px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+button.analytics-autonomy-row {
+  cursor: pointer;
+}
+
+button.analytics-autonomy-row:hover {
+  background: var(--bg-surface);
+}
+
+.analytics-autonomy-head {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.analytics-autonomy-row .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.analytics-autonomy-week {
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+/* 期間に重なる週は、ヒートマップの見出しと同じく太字で示す */
+.analytics-autonomy-row.selected .analytics-autonomy-week {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.analytics-autonomy-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 12px;
+}
+
+.analytics-autonomy-bar {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--heat-0);
+}
+
+/* 0 でない部分は細くても見えるよう、幅の下限を持たせる */
+.analytics-autonomy-part {
+  min-width: 2px;
+}
+
+/* 区間の長さは量なので、1 色（series-5。介入の種類の series-1〜4 と重ねない）の濃淡で短い→長いを薄い→濃いにする。
+   一番薄い段も下地（--heat-0）と見分けられるよう、ヒートマップより濃いめから始める */
+.analytics-run-0 {
+  background: color-mix(in oklab, var(--series-5) 32%, var(--heat-0));
+}
+
+.analytics-run-1 {
+  background: color-mix(in oklab, var(--series-5) 55%, var(--heat-0));
+}
+
+.analytics-run-2 {
+  background: color-mix(in oklab, var(--series-5) 78%, var(--heat-0));
+}
+
+.analytics-run-3 {
+  background: var(--series-5);
+}
+
+/* 介入の種類。隣り合っても見分けられる系列色の並び順で使う */
+.analytics-intervention-0 {
+  background: var(--series-1);
+}
+
+.analytics-intervention-1 {
+  background: var(--series-2);
+}
+
+.analytics-intervention-2 {
+  background: var(--series-3);
+}
+
+.analytics-intervention-3 {
+  background: var(--series-4);
+}
