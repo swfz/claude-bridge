@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, stat, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { LONG_TURN_MS, MAX_GAP_MS, accumulateRecord, emptyEntry, getAnalytics } from '../server/analytics.js';
+import {
+  LONG_TURN_MS,
+  MAX_GAP_MS,
+  accumulateRecord,
+  emptyEntry,
+  getAnalytics,
+  hasChecklist,
+} from '../server/analytics.js';
 
 const MIN = 60 * 1000;
 // 週の途中（水曜の正午・ローカル）を基準にする
@@ -177,6 +184,56 @@ describe('accumulateRecord: 承認だけの返事とスキル', () => {
   });
 });
 
+describe('accumulateRecord: 長く走れたセッションの特徴', () => {
+  const DAY = '2026-11-18';
+  const used = (min, id, usage, extra = {}) => ({
+    ...reply(min, { id, model: 'm', usage, ...extra }),
+    requestId: id,
+  });
+
+  it('最初の指示の長さと手順の有無だけを残す（2 つ目以降の指示は見ない）', () => {
+    const entry = run([prompt(0, '- [ ] テスト\n- [ ] docs'), reply(1), prompt(2, '短い')]);
+    assert.deepEqual(entry.traits.first, ['- [ ] テスト\n- [ ] docs'.length, true]);
+    assert.deepEqual(run([prompt(0, '直して'), reply(1)]).traits.first, [3, false]);
+    // スラッシュコマンドはコマンド名と引数で測る
+    const command = prompt(0, '<command-name>/deliver</command-name><command-args>merge</command-args>');
+    assert.deepEqual(run([command, reply(1)]).traits.first, ['/deliver merge'.length, false]);
+    // サブエージェントの先頭は親が渡したタスクなので持たない
+    assert.equal(run([prompt(0, '1. a\n2. b'), reply(1)], { sub: true }).traits.first, null);
+  });
+
+  it('メインの入力の合計とリクエスト数を日別に持つ（同じ応答の行は 1 回、サブエージェントは数えない）', () => {
+    const usage = { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5, output_tokens: 7 };
+    const records = [prompt(0), used(1, 'a', usage), used(1, 'a', usage), used(2, 'b', usage)];
+    assert.deepEqual(run(records).traits.days[DAY].slice(0, 2), [230, 2]);
+    assert.deepEqual(run(records, { sub: true }).traits.days[DAY].slice(0, 2), [0, 0]);
+  });
+
+  it('圧縮・advisor・サブエージェントの起動（うち背景）を数える', () => {
+    const advisor = { input_tokens: 1, iterations: [{ type: 'message' }, { type: 'advisor_message', model: 'o' }] };
+    const entry = run([
+      prompt(0),
+      { type: 'system', subtype: 'compact_boundary', timestamp: at(1) },
+      used(2, 'a', advisor),
+      call(3, 'g1', 'Agent', { run_in_background: true }),
+      call(4, 'g2', 'Task', {}),
+    ]);
+    assert.deepEqual(entry.traits.days[DAY].slice(2), [1, 1, 2, 1]);
+    // サブエージェントの JSONL の圧縮は数えない
+    const sub = run([{ type: 'system', subtype: 'compact_boundary', timestamp: at(1) }], { sub: true });
+    assert.equal(sub.traits.days[DAY], undefined);
+  });
+
+  it('hasChecklist: チェックボックス・2 行以上の番号付き手順・終わりの条件の見出し語', () => {
+    assert.equal(hasChecklist('- [x] 済み'), true);
+    assert.equal(hasChecklist('1. 調べる\n2) 直す'), true);
+    assert.equal(hasChecklist('1. だけ'), false);
+    assert.equal(hasChecklist('受け入れ条件: テストが通る'), true);
+    assert.equal(hasChecklist('Acceptance Criteria'), true);
+    assert.equal(hasChecklist('直して'), false);
+  });
+});
+
 describe('getAnalytics', () => {
   it('日ごとにまとめ、追記分だけ足し、-p は分布に混ぜない', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
@@ -308,6 +365,9 @@ describe('getAnalytics', () => {
     const [session] = data.sessions;
     assert.deepEqual([session.cwd, session.headless], ['/w/p', true]);
     assert.deepEqual(session.days['2026-11-18'].models, { m: 10 });
+    // 平均コンテキストと最初の指示は本体のものだけ
+    assert.deepEqual(session.days['2026-11-18'].context, [5, 1]);
+    assert.deepEqual(session.firstPrompt, [3, false]);
     const { activeMs, subagentMs, advisorMs } = session.days['2026-11-18'];
     assert.deepEqual([activeMs, subagentMs, advisorMs], [3 * MIN, 2 * MIN, 0]);
   });

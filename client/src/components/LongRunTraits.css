@@ -1,0 +1,145 @@
+/* 長く走れたセッションの特徴。上位は系列色 series-2（series-1 のピンクは送る操作と紛らわしいので避ける）、それ以外は中立色。
+   表と散布図は同じ高さに固定し、件数やデータの有無で下を動かさない */
+.traits-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 32px;
+  height: 300px;
+}
+
+.traits-empty {
+  grid-column: 1 / -1;
+}
+
+.analytics-swatch.traits-top {
+  background: var(--series-2);
+}
+
+.analytics-swatch.traits-rest {
+  background: var(--text-secondary);
+  opacity: 0.5;
+}
+
+.traits-table {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 12px;
+}
+
+.traits-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.traits-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 72px 72px 96px;
+  gap: 8px;
+  align-items: center;
+  height: 26px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.traits-head {
+  font-size: 11px;
+}
+
+.traits-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.traits-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.traits-value.top {
+  color: var(--text-primary);
+}
+
+.traits-head > span:nth-child(2),
+.traits-head > span:nth-child(3) {
+  text-align: right;
+}
+
+/* 2 群の値を上下に並べた細い棒 */
+.traits-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.traits-bar {
+  display: block;
+  min-width: 1px;
+  height: 5px;
+  border-radius: 1px;
+}
+
+.traits-bar.top {
+  background: var(--series-2);
+}
+
+.traits-bar.rest {
+  background: var(--text-secondary);
+  opacity: 0.5;
+}
+
+.traits-scatter-box {
+  min-width: 0;
+  height: 100%;
+}
+
+.traits-scatter {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.traits-axis {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.traits-tick {
+  font-size: 10px;
+  fill: var(--text-secondary);
+}
+
+.traits-point {
+  fill: var(--text-secondary);
+  fill-opacity: 0.25;
+  stroke: var(--text-secondary);
+  stroke-opacity: 0.6;
+  cursor: pointer;
+  outline: none;
+}
+
+.traits-point.top {
+  fill: var(--series-2);
+  fill-opacity: 0.45;
+  stroke: var(--series-2);
+  stroke-opacity: 1;
+}
+
+.traits-point:hover,
+.traits-point:focus-visible {
+  stroke: var(--text-primary);
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+
+@media (max-width: 900px) {
+  .traits-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 300px 260px;
+    height: auto;
+  }
+}
