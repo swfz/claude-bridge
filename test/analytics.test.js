@@ -252,6 +252,45 @@ describe('accumulateRecord: スキル呼び出し後のコスト', () => {
     assert.equal(entry.skillRuns[0].stay, 3);
   });
 
+  it('圧縮後に切って載せ直された本文は、添付の文字数までしか数えない', () => {
+    const entry = run([
+      command(0, 'deliver'),
+      body(0, 'x'.repeat(100)),
+      spent(1, 'r1', usage(100, 1)),
+      { type: 'system', subtype: 'compact_boundary', timestamp: at(2) },
+      {
+        type: 'attachment',
+        attachment: { type: 'invoked_skills', skills: [{ name: 'deliver', content: 'x'.repeat(8) }] },
+      },
+      spent(3, 'r2', usage(50, 1)),
+    ]);
+    // 本文は最初の応答なので文字数の 100。圧縮後は 8 × 1.25 = 10
+    assert.deepEqual([entry.skillRuns[0].stay, entry.skillRuns[0].resident], [2, 110]);
+  });
+
+  it('1 つの応答で並列に呼んだスキルの本文を、名前でそれぞれに付ける', () => {
+    const named = (min, name, text) => ({ ...prompt(min, text), isMeta: true, invokedSkill: { name } });
+    const entry = run([
+      prompt(0),
+      spent(0, 'r0', usage(100, 10)),
+      spent(1, 'r1', usage(110, 5), [
+        { type: 'tool_use', id: 'a', name: 'Skill', input: { skill: 'plug:alpha' } },
+        { type: 'tool_use', id: 'b', name: 'Skill', input: { skill: 'beta' } },
+      ]),
+      result(1, 'a'),
+      result(1, 'b'),
+      named(1, 'alpha', 'a'.repeat(40)),
+      named(1, 'beta', 'b'.repeat(4)),
+    ]);
+    assert.deepEqual(
+      entry.skillRuns.map((r) => [r.name, r.chars]),
+      [
+        ['plug:alpha', 40],
+        ['beta', 4],
+      ],
+    );
+  });
+
   it('サブエージェントの JSONL ではスキルのコストを数えない', () => {
     const entry = run([prompt(0), call(1, 's', 'Skill', { skill: 'commit' }), body(1, 'b')], { sub: true });
     assert.deepEqual([entry.skills.length, entry.skillRuns.length], [1, 0]);

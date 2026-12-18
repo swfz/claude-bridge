@@ -77,12 +77,13 @@ export function emptyEntry() {
     // MCP ツールの呼び出し: [ms, ツール名（mcp__<サーバー>__<ツール>）]
     mcp: [],
     // スキル呼び出し後のコスト（本体の JSONL だけ）。1 回ごとに、次の人の指示か次のスキル呼び出しまでを数える:
-    // { ms, name, human, end, active0, activeMs, tokens, output, tools, chars, body, stay }
-    // body は本文のトークン数（測れた値か文字数）、stay は本文を載せて送ったリクエスト数
+    // { ms, name, human, end, active0, activeMs, tokens, output, tools, chars, body, stay, resident }
+    // body は本文のトークン数（測れた値か文字数）、stay は本文を載せて送ったリクエスト数、resident はその間に載っていた本文の累計
     skillRuns: [],
     // 数えている途中の skillRuns の添字
     runAt: null,
-    // 本文がコンテキストに載っている skillRuns の添字（圧縮で外れ、載せ直されたら戻る）
+    // 本文がコンテキストに載っている skillRuns: [添字, 載っている量の上限（圧縮後に切って載せ直された分）か null]
+    // （圧縮で外れ、載せ直されたら戻る）
     resident: [],
     // 次の応答で本文の量を測る skillRuns の添字
     pendingBody: [],
@@ -197,7 +198,11 @@ function countSkillRequest(entry, usage, total, output) {
     run.body = entry.lastCtx === null ? run.chars : Math.min(cap, Math.max(0, context - entry.lastCtx - entry.lastOut));
   }
   entry.pendingBody = [];
-  for (const index of entry.resident) entry.skillRuns[index].stay += 1;
+  for (const [index, cap] of entry.resident) {
+    const run = entry.skillRuns[index];
+    run.stay += 1;
+    run.resident += Math.min(run.body ?? 0, cap ?? Infinity);
+  }
   const run = entry.runAt === null ? null : entry.skillRuns[entry.runAt];
   if (run) {
     run.tokens += total;
@@ -223,6 +228,7 @@ function openSkillRun(entry, ms, name, human) {
     chars: 0,
     body: null,
     stay: 0,
+    resident: 0,
   });
   entry.runAt = entry.skillRuns.length - 1;
 }
@@ -238,25 +244,41 @@ function closeSkillRun(entry, ms) {
 // スキルを呼んでからの連続稼働（指示の連続稼働の差）。指示の中でしか数えないので、指示が無ければ 0
 const runActiveMs = (run, open) => (open ? Math.max(0, open.active - run.active0) : 0);
 
+// Skill ツールの名前（plugin:skill のこともある）と、本文・添付に書かれた名前が同じスキルか
+const sameSkill = (runName, name) => runName === name || runName.split(':').pop() === String(name).split(':').pop();
+
+// 本文を付ける呼び出し。1 つの応答で並列に呼ぶと本文は後からまとめて届くので、まだ本文の無い呼び出しを
+// 新しい方から遡って名前で探す。名前が合わなければ数えている途中の呼び出し
+function bodyTargetOf(entry, name) {
+  for (let i = entry.skillRuns.length - 1; i >= 0 && entry.skillRuns[i].chars === 0; i--) {
+    if (sameSkill(entry.skillRuns[i].name, name)) return i;
+  }
+  return entry.runAt;
+}
+
 // 展開されたスキルの本文。人が打ったコマンドなら新しく数え始め、Skill ツールなら呼び出しで始めた分に付ける
-function addSkillBody(entry, ms, record, name) {
-  if (name) openSkillRun(entry, ms, name, 1);
-  const index = entry.runAt;
+function addSkillBody(entry, ms, record, command, name) {
+  if (command) openSkillRun(entry, ms, command, 1);
+  const index = command ? entry.runAt : bodyTargetOf(entry, name);
   const run = index === null ? null : entry.skillRuns[index];
   if (!run || run.chars > 0) return;
   run.chars = extractTextContent(record.message, 0).length;
   entry.pendingBody.push(index);
-  entry.resident.push(index);
+  entry.resident.push([index, null]);
 }
 
-// 圧縮の後に載せ直されたスキルは、その名前の最後の呼び出しの本文がまた載っているとみなす
+// 圧縮の後に載せ直されたスキルは、その名前の最後の呼び出しの本文がまた載っているとみなす。
+// 長い本文は切って載せ直される（実測で 20,000 文字）ので、載っている量は添付の文字数までに抑える
 function restoreResident(entry, skills) {
   for (const skill of Array.isArray(skills) ? skills : []) {
     const name = typeof skill?.name === 'string' ? skill.name.replace(/^\//, '') : '';
+    const cap = typeof skill?.content === 'string' ? Math.ceil(skill.content.length * BODY_TOKENS_PER_CHAR) : null;
     for (let i = entry.skillRuns.length - 1; i >= 0; i--) {
       const run = entry.skillRuns[i];
-      if (run.chars === 0 || (run.name !== name && run.name.split(':').pop() !== name)) continue;
-      if (!entry.resident.includes(i)) entry.resident.push(i);
+      if (run.chars === 0 || !sameSkill(run.name, name)) continue;
+      const resident = entry.resident.find(([index]) => index === i);
+      if (resident) resident[1] = cap;
+      else entry.resident.push([i, cap]);
       break;
     }
   }
@@ -352,7 +374,7 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
   // 組み込みコマンド（/model など）の後には SKILL.md が展開されない
   const bodyOf = skillNameOf(record);
   if (entry.command && bodyOf) entry.skills.push([ms, entry.command, 1]);
-  if (bodyOf && !sub) addSkillBody(entry, ms, record, entry.command);
+  if (bodyOf && !sub) addSkillBody(entry, ms, record, entry.command, bodyOf);
   entry.command = null;
 
   const prompt = sub ? '' : turnPrompt(record);
@@ -564,8 +586,7 @@ function summarize(dir, files, activeSessions) {
     const session = sessions.get(sessionId);
     for (const { run, agents, tokens, output, activeMs } of samples) {
       const cell = cellOf(session, localDateKey(new Date(run.ms)));
-      const resident = (run.body ?? 0) * run.stay;
-      cell.skillCosts.push([run.name, run.human, tokens, output, activeMs, agents, run.tools, resident]);
+      cell.skillCosts.push([run.name, run.human, tokens, output, activeMs, agents, run.tools, run.resident]);
     }
   }
   // 同じ PR は複数のセッションに出るので、最初に出たセッション・日で 1 回だけ数える
