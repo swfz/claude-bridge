@@ -312,9 +312,9 @@ test.describe('ホーム画面', () => {
       return { width, height };
     };
     const tableBox = await tableSize();
-    await cost.getByRole('columnheader', { name: /^常駐/ }).click();
+    await cost.getByRole('columnheader', { name: /^固定/ }).click();
     await expect(costNames).toHaveText(['blog', 'deliver', 'idle']);
-    await cost.getByRole('columnheader', { name: /^常駐/ }).click();
+    await cost.getByRole('columnheader', { name: /^固定/ }).click();
     await expect(costNames).toHaveText(['idle', 'deliver', 'blog']);
     expect(await tableSize()).toEqual(tableBox);
 

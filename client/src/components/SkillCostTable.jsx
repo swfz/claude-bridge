@@ -5,13 +5,13 @@ import { formatCount, formatTokens } from '../utils/heatmap.js';
 // 列。sort は並べ替えのキー、first は最初にクリックしたときの向き
 const COLUMNS = [
   { key: 'name', label: 'スキル', first: 'asc', className: 'name' },
-  { key: 'resident', label: '常駐', title: '一覧の名前と description × 載せて送ったリクエスト数' },
+  { key: 'resident', label: '固定', title: '一覧の名前と description × 載せて送ったリクエスト数' },
   { key: 'sends', label: '送信', title: '一覧を載せて送った API リクエスト数' },
-  { key: 'perSend', label: '1 回', title: 'リクエスト 1 回あたりの常駐' },
-  { key: 'exec', label: '実行', title: '呼んだスキルの本文 × 載せて送ったリクエスト数' },
+  { key: 'perSend', label: '1 回', title: 'リクエスト 1 回あたりの固定' },
+  { key: 'exec', label: '変動', title: '呼んだスキルの本文 × 載せて送ったリクエスト数' },
   { key: 'used', label: '使用', title: 'スキルを呼んだセッション数' },
-  { key: 'perUse', label: '1 回', title: '1 セッションあたりの実行（実行 ÷ 使用）' },
-  { key: 'ratio', label: '比', first: 'asc', title: '実行 ÷ 常駐。小さいほど、一覧に載せている割に使っていない' },
+  { key: 'perUse', label: '1 回', title: '1 セッションあたりの変動（変動 ÷ 使用）' },
+  { key: 'ratio', label: '比', first: 'asc', title: '変動 ÷ 固定。小さいほど、一覧に載せている割に使っていない' },
 ];
 
 const formatRatio = (row) => {
@@ -20,7 +20,7 @@ const formatRatio = (row) => {
   return row.ratio >= 10 ? row.ratio.toFixed(0) : row.ratio.toFixed(2);
 };
 
-// 常駐（左）と実行（右）を、中央の軸から左右に伸ばす。長さは表の中の最大値との比
+// 固定（左）と変動（右）を、中央の軸から左右に伸ばす。長さは表の中の最大値との比
 function CostBar({ row, max }) {
   const pct = (value) => `${max > 0 ? (value / max) * 100 : 0}%`;
   return (
@@ -35,7 +35,7 @@ function CostBar({ row, max }) {
   );
 }
 
-// スキルのコスパ。スキルごとの常駐と実行の推定トークンを並べ、見出しのクリックで並べ替える
+// スキルのコスパ。スキルごとの固定と変動の推定トークンを並べ、見出しのクリックで並べ替える
 export default function SkillCostTable({ data, empty }) {
   const [sort, setSort] = useState({ key: 'ratio', dir: 'asc' });
   const rows = useMemo(() => sortSkillCostRows(data.rows, sort.key, sort.dir), [data.rows, sort]);
@@ -69,9 +69,9 @@ export default function SkillCostTable({ data, empty }) {
             )}
             <span className="analytics-legend-item skill-cost-legend">
               <span className="analytics-swatch skill-cost-resident" />
-              常駐
+              固定
               <span className="analytics-swatch skill-cost-exec" />
-              実行
+              変動
             </span>
           </>
         )}
@@ -99,7 +99,7 @@ export default function SkillCostTable({ data, empty }) {
             </span>
           ))}
           <span className="skill-cost-axis" role="columnheader">
-            ◀ 常駐 | 実行 ▶
+            ◀ 固定 | 変動 ▶
           </span>
         </div>
         <div className="skill-cost-body">
@@ -109,7 +109,7 @@ export default function SkillCostTable({ data, empty }) {
               key={row.name}
               className={`skill-cost-row${row.unused ? ' unused' : ''}`}
               role="row"
-              title={`${row.name}\n常駐 ${formatTokens(row.resident)}（${formatCount(row.sends)} 回送信）\n実行 ${formatTokens(row.exec)}（${formatCount(row.used)} セッション）`}
+              title={`${row.name}\n固定 ${formatTokens(row.resident)}（${formatCount(row.sends)} 回送信）\n変動 ${formatTokens(row.exec)}（${formatCount(row.used)} セッション）`}
             >
               <span className="name" role="cell">
                 {row.name}

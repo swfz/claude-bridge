@@ -1,10 +1,10 @@
 import { extractTextContent, skillNameOf } from './jsonl-utils.js';
 
-// スキルのコスパ（Analytics）: スキルごとの「常駐」と「実行」の推定トークン。
+// スキルのコスパ（Analytics）: スキルごとの「固定」と「変動」の推定トークン。
 //
-// - 常駐: スキル一覧（名前と description）。Claude Code は一覧を attachment（type: skill_listing）で会話に足し、
+// - 固定: スキル一覧（名前と description）。Claude Code は一覧を attachment（type: skill_listing）で会話に足し、
 //   以降のリクエストには毎回載る。一覧の 1 行（`- <名前>: <description>`）の推定トークン × 載せて送ったリクエスト数
-// - 実行: 呼んだスキルの SKILL.md の本文。展開された行（isMeta の user レコード）以降のリクエストに毎回載る。
+// - 変動: 呼んだスキルの SKILL.md の本文。展開された行（isMeta の user レコード）以降のリクエストに毎回載る。
 //   本文の推定トークン × 載せて送ったリクエスト数
 //
 // どちらも圧縮（compact_boundary）で会話から消える。圧縮の後に Claude Code が一覧を送り直したり（skill_listing）、
@@ -103,7 +103,7 @@ export function trackSkillContext(entry, record, listings) {
   return false;
 }
 
-// API リクエスト 1 回分の常駐と実行を、その日に足す
+// API リクエスト 1 回分の固定と変動を、その日に足す
 export function addSkillCost(entry, date) {
   const { sig, bodies } = entry.skillCtx;
   const names = Object.keys(bodies);

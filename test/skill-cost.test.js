@@ -52,7 +52,7 @@ function run(records) {
   for (const record of records) accumulateRecord(record, entry, { listings });
   return { entry, listings, day: entry.skillCost[DAY] };
 }
-// 日ごとの一覧の送信を、スキル名 -> [常駐トークン, 送信数] に開く
+// 日ごとの一覧の送信を、スキル名 -> [固定トークン, 送信数] に開く
 function resident({ day, listings }) {
   const out = {};
   for (const [sig, count] of Object.entries(day?.listing || {})) {
@@ -101,12 +101,12 @@ describe('listingChunks', () => {
   });
 });
 
-describe('accumulateRecord: スキルの常駐と実行', () => {
+describe('accumulateRecord: スキルの固定と変動', () => {
   const A = ['alpha', 'アルファのスキル'];
   const B = ['beta', 'ベータ'];
   const tokensOf = ([name, desc]) => estimateTokens(`- ${name}: ${desc}`);
 
-  it('一覧を載せたリクエストごとに常駐を数え、同じ応答の続きの行は 1 回にする', () => {
+  it('一覧を載せたリクエストごとに固定を数え、同じ応答の続きの行は 1 回にする', () => {
     const first = request(1);
     const sameReply = { ...first, message: { ...first.message, content: [{ type: 'text', text: '続き' }] } };
     const got = run([listing([A, B]), first, sameReply, request(2)]);
@@ -126,7 +126,7 @@ describe('accumulateRecord: スキルの常駐と実行', () => {
     });
   });
 
-  it('呼んだスキルの本文は、その後のリクエストに毎回載る分を実行として足す', () => {
+  it('呼んだスキルの本文は、その後のリクエストに毎回載る分を変動として足す', () => {
     const text = '手順'.repeat(10);
     const got = run([listing([A]), request(1), body(2, 'alpha', text), request(3), request(4)]);
     const tokens = estimateTokens(`Base directory for this skill: /s/alpha\n\n${text}`);
@@ -169,7 +169,7 @@ describe('accumulateRecord: スキルの常駐と実行', () => {
 });
 
 describe('getAnalytics: スキルのコスパ', () => {
-  it('セッション × 日に一覧の送信と実行を出し、一覧の中身は skillListings にまとめてキャッシュに残す', async () => {
+  it('セッション × 日に一覧の送信と変動を出し、一覧の中身は skillListings にまとめてキャッシュに残す', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cb-skill-cost-'));
     const dir = join(root, 'projects');
     const project = join(dir, '-home-me-app');

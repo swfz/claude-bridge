@@ -461,7 +461,7 @@ describe('スキルのコスパ', () => {
   const result = skillCostRows(total, listings);
   const row = (name) => result.rows.find((r) => r.name === name);
 
-  it('常駐は一覧のトークン × 送信数、実行・使用は名前を寄せて足す', () => {
+  it('固定は一覧のトークン × 送信数、変動・使用は名前を寄せて足す', () => {
     assert.deepEqual(row('alpha'), {
       name: 'alpha',
       resident: 50,
@@ -475,7 +475,7 @@ describe('スキルのコスパ', () => {
     });
     assert.deepEqual([row('p:gamma').exec, row('p:gamma').used, row('p:gamma').ratio], [30, 1, 30 / 8]);
     assert.equal(row('beta').unused, true);
-    // 一覧に無いスキルも出す（常駐 0 なので比は出せない）
+    // 一覧に無いスキルも出す（固定 0 なので比は出せない）
     assert.deepEqual([row('extra').resident, row('extra').ratio, row('extra').unused], [0, null, false]);
   });
 
@@ -484,7 +484,7 @@ describe('スキルのコスパ', () => {
     assert.equal(result.unused, 1);
     assert.equal(result.unusedTokens, 60);
     assert.equal(result.unusedShare, 60 / (50 + 60 + 8 + 15));
-    // 呼んだ日が期間の外でも、本文を載せて送った分（実行）があれば未使用にしない
+    // 呼んだ日が期間の外でも、本文を載せて送った分（変動）があれば未使用にしない
     const carried = skillCostRows(
       { skillListing: { s1: 1 }, skillExec: { beta: [9, 1] }, skillSessions: {} },
       listings,
@@ -502,7 +502,7 @@ describe('スキルのコスパ', () => {
     });
   });
 
-  it('並べ替え: 比の昇順は未使用が先・比の無いものが最後、同じ値は常駐の多い順', () => {
+  it('並べ替え: 比の昇順は未使用が先・比の無いものが最後、同じ値は固定の多い順', () => {
     const names = (key, dir) => sortSkillCostRows(result.rows, key, dir).map((r) => r.name);
     assert.deepEqual(names('ratio', 'asc'), ['beta', 'alpha', 'p:gamma', 'extra']);
     assert.deepEqual(names('resident', 'desc'), ['beta', 'alpha', 'p:gamma', 'extra']);

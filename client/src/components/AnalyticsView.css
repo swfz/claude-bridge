@@ -624,7 +624,7 @@ body.light-mode .analytics-heat-row[data-metric='approvals'] {
   margin-left: 8px;
 }
 
-/* 中央の軸から、常駐は左・実行は右へ伸ばす */
+/* 中央の軸から、固定は左・変動は右へ伸ばす */
 .skill-cost-bar {
   display: grid;
   grid-template-columns: 1fr 1fr;

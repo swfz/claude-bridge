@@ -418,10 +418,10 @@ export function formatStartedAt(ms) {
 const UNSPLIT_SKILL = '';
 
 export const SKILL_COST_TITLE =
-  'スキルごとの、常駐（毎回載る分）と実行（呼んだときに載る分）の推定トークン。' +
-  '常駐はスキル一覧の名前と description で、送信はそれを載せて送った API リクエスト数、1 回はリクエスト 1 回あたり。' +
-  '実行は呼んだスキルの SKILL.md の本文で、呼んだ後のリクエストにも圧縮されるまで毎回載る分を足している。' +
-  '使用はそのスキルを呼んだセッション数、実行側の 1 回は実行 ÷ 使用（1 セッションあたり）。比は実行 ÷ 常駐。' +
+  'スキルごとの、固定（呼ばなくても毎回載る分＝固定費）と変動（呼んだときに載る分＝変動費）の推定トークン。' +
+  '固定はスキル一覧の名前と description で、送信はそれを載せて送った API リクエスト数、1 回はリクエスト 1 回あたり。' +
+  '変動は呼んだスキルの SKILL.md の本文で、呼んだ後のリクエストにも圧縮されるまで毎回載る分を足している。' +
+  '使用はそのスキルを呼んだセッション数、変動側の 1 回は変動 ÷ 使用（1 セッションあたり）。比は変動 ÷ 固定。' +
   'サブエージェントと claude -p の分も含む。トークンは文字数からの推定（ASCII は 4 文字で 1、それ以外は 1 文字で 1）。' +
   '見出しのクリックで並べ替え（もう一度で逆順）';
 
@@ -459,7 +459,7 @@ const SKILL_COST_SORTS = {
   exec: (row) => row.exec,
   used: (row) => row.used,
   perUse: (row) => row.perUse ?? -1,
-  // 未使用（実行 0）を常駐が 0 のものより先に。常駐が無ければ比は出せない
+  // 未使用（変動 0）を固定が 0 のものより先に。固定が無ければ比は出せない
   ratio: (row) => row.ratio ?? Infinity,
 };
 
@@ -504,7 +504,7 @@ export function skillCostRows(total, listings) {
       used: u,
       perUse: u > 0 ? x / u : null,
       ratio: r > 0 ? x / r : null,
-      // 呼んだ日と本文を載せて送った日はずれる（日をまたぐセッション・/branch の分岐先）ので、実行があれば未使用にしない
+      // 呼んだ日と本文を載せて送った日はずれる（日をまたぐセッション・/branch の分岐先）ので、変動があれば未使用にしない
       unused: r > 0 && u === 0 && x === 0,
     };
   });
@@ -520,7 +520,7 @@ export function skillCostRows(total, listings) {
   };
 }
 
-// 並べ替え。dir は 'desc' / 'asc'。同じ値は常駐の多い順、名前順
+// 並べ替え。dir は 'desc' / 'asc'。同じ値は固定の多い順、名前順
 export function sortSkillCostRows(rows, key, dir) {
   const value = SKILL_COST_SORTS[key] || SKILL_COST_SORTS.ratio;
   const sign = dir === 'asc' ? 1 : -1;
