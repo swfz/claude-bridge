@@ -82,8 +82,8 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
   - server: `session-artifacts.js` `session-completion.js` `pr-state.js` `session-turns.js` `session-insight.js` `session-recent.js` `activity-heatmap.js`（AI 稼働時間の推定は [docs/ai-active-time.md](docs/ai-active-time.md) も読む）
   - client: `HomeView` `HomeArtifactChips` `RecentPeek` `ActivityPanel` `SessionDetailDrawer` `SessionInsight` `utils/sessionInsight.js` `utils/completionState.js` `utils/heatmap.js`
 - **[docs/analytics.md](docs/analytics.md)** -- Analytics 画面、週間カレンダー、連続稼働の数え方
-  - server: `analytics.js` `approvals.js`
-  - client: `AnalyticsView` `CalendarView` `LongRunTraits` `utils/analytics.js` `utils/calendar.js` `utils/longRunTraits.js`
+  - server: `analytics.js` `approvals.js` `skill-cost.js`
+  - client: `AnalyticsView` `CalendarView` `LongRunTraits` `SkillCostTable` `utils/analytics.js` `utils/calendar.js` `utils/longRunTraits.js`
 - **[docs/diff-drawer.md](docs/diff-drawer.md)** -- `/diff` の差分、コミット・ターンの差分、行への指摘、`path:行` からのジャンプ
   - server: `session-diff.js` `session-diff-sources.js`
   - client: `DiffDrawer` `DiffPip` `DiffJumpContext` `hooks/usePipWindow.js` `hooks/useResizableWidth.js` `utils/diff*.js` `utils/fileLineRef.js`

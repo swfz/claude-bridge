@@ -179,11 +179,24 @@ export function summarizePeriod(sessions, slice, period) {
     approvalList: [],
     skills: {},
     mcp: {},
+    skillListing: {},
+    skillExec: {},
+    skillSessions: {},
   };
   for (const session of sessions) {
     if (!matchesSlice(session, slice)) continue;
+    const usedSkills = new Set();
     for (const [date, day] of Object.entries(session.days)) {
       if (!inPeriod(date, period)) continue;
+      for (const name of Object.keys(day.skills)) usedSkills.add(name);
+      for (const [sig, count] of Object.entries(day.skillListing || {})) {
+        total.skillListing[sig] = (total.skillListing[sig] || 0) + count;
+      }
+      for (const [name, [tokens, count]] of Object.entries(day.skillExec || {})) {
+        const cost = (total.skillExec[name] ||= [0, 0]);
+        cost[0] += tokens;
+        cost[1] += count;
+      }
       total.commits += day.commits;
       total.prs += day.prs;
       total.activeMs += day.activeMs;
@@ -205,6 +218,7 @@ export function summarizePeriod(sessions, slice, period) {
         if (!model.endsWith('|advisor')) total.tokens += tokens;
       }
     }
+    for (const name of usedSkills) total.skillSessions[name] = (total.skillSessions[name] || 0) + 1;
   }
   const buckets = STRETCH_LABELS.map(() => 0);
   for (const ms of stretches) buckets[bucketIndex(STRETCH_BOUNDS_MS, ms)] += 1;
@@ -456,4 +470,122 @@ export function formatStartedAt(ms) {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// スキルの一覧をスキルごとに分けられなかった分のキー（server/skill-cost.js の UNSPLIT_SKILL）
+const UNSPLIT_SKILL = '';
+
+export const SKILL_COST_TITLE =
+  'スキルごとの、固定（呼ばなくても毎回載る分＝固定費）と変動（呼んだときに載る分＝変動費）の推定トークン。' +
+  '固定はスキル一覧の名前と description で、送信はそれを載せて送った API リクエスト数、1 回はリクエスト 1 回あたり。' +
+  '変動は呼んだスキルの SKILL.md の本文で、呼んだ後のリクエストにも圧縮されるまで毎回載る分を足している。' +
+  '使用はそのスキルを呼んだセッション数、変動側の 1 回は変動 ÷ 使用（1 セッションあたり）。比は変動 ÷ 固定。' +
+  'サブエージェントと claude -p の分も含む。トークンは文字数からの推定（ASCII は 4 文字で 1、それ以外は 1 文字で 1）。' +
+  '見出しのクリックで並べ替え（もう一度で逆順）';
+
+// 使ったスキルの名前（Skill ツールの引数・打ったコマンド・本文のディレクトリ名）を一覧の名前に寄せる。
+// 一覧はプラグインのスキルを「プラグイン:スキル」、別名つきを「名前 (別名)」で書く
+export function skillNameResolver(listed) {
+  const exact = new Set(listed);
+  const aliases = new Map();
+  const add = (alias, name) => {
+    if (!alias || exact.has(alias)) return;
+    // 2 つ以上に当たる別名（同じスキル名の別プラグインなど）は決められないので使わない
+    aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== name ? null : name);
+  };
+  for (const name of listed) {
+    const paren = name.match(/^(.+?) \((.+)\)$/);
+    if (paren) {
+      add(paren[1], name);
+      add(paren[2], name);
+    }
+    const colon = name.lastIndexOf(':');
+    if (colon > 0) add(name.slice(colon + 1), name);
+  }
+  return (raw) => {
+    const name = String(raw).replace(/^\//, '');
+    if (exact.has(name)) return name;
+    return aliases.get(name) || name;
+  };
+}
+
+const SKILL_COST_SORTS = {
+  name: (row) => row.name,
+  resident: (row) => row.resident,
+  sends: (row) => row.sends,
+  perSend: (row) => row.perSend,
+  exec: (row) => row.exec,
+  used: (row) => row.used,
+  perUse: (row) => row.perUse ?? -1,
+  // 未使用（変動 0）を固定が 0 のものより先に。固定が無ければ比は出せない
+  ratio: (row) => row.ratio ?? Infinity,
+};
+
+// スキルのコスパの行と、未使用の合計。listings はサーバーの skillListings（一覧のキー -> { スキル名: 推定トークン }）
+export function skillCostRows(total, listings) {
+  const resident = new Map();
+  const sends = new Map();
+  let unsplit = 0;
+  for (const [sig, count] of Object.entries(total?.skillListing || {})) {
+    for (const [name, tokens] of Object.entries(listings?.[sig] || {})) {
+      if (name === UNSPLIT_SKILL) {
+        unsplit += tokens * count;
+        continue;
+      }
+      resident.set(name, (resident.get(name) || 0) + tokens * count);
+      sends.set(name, (sends.get(name) || 0) + count);
+    }
+  }
+  const resolve = skillNameResolver([...resident.keys()]);
+  const exec = new Map();
+  for (const [name, [tokens]] of Object.entries(total?.skillExec || {})) {
+    const key = resolve(name);
+    exec.set(key, (exec.get(key) || 0) + tokens);
+  }
+  const used = new Map();
+  for (const [name, count] of Object.entries(total?.skillSessions || {})) {
+    const key = resolve(name);
+    used.set(key, (used.get(key) || 0) + count);
+  }
+  const names = new Set([...resident.keys(), ...exec.keys(), ...used.keys()]);
+  const rows = [...names].map((name) => {
+    const r = resident.get(name) || 0;
+    const s = sends.get(name) || 0;
+    const x = exec.get(name) || 0;
+    const u = used.get(name) || 0;
+    return {
+      name,
+      resident: r,
+      sends: s,
+      perSend: s > 0 ? r / s : 0,
+      exec: x,
+      used: u,
+      perUse: u > 0 ? x / u : null,
+      ratio: r > 0 ? x / r : null,
+      // 呼んだ日と本文を載せて送った日はずれる（日をまたぐセッション・/branch の分岐先）ので、変動があれば未使用にしない
+      unused: r > 0 && u === 0 && x === 0,
+    };
+  });
+  const unusedRows = rows.filter((row) => row.unused);
+  const unusedTokens = unusedRows.reduce((sum, row) => sum + row.resident, 0);
+  const listTotal = rows.reduce((sum, row) => sum + row.resident, 0) + unsplit;
+  return {
+    rows,
+    unsplit,
+    unused: unusedRows.length,
+    unusedTokens,
+    unusedShare: listTotal > 0 ? unusedTokens / listTotal : null,
+  };
+}
+
+// 並べ替え。dir は 'desc' / 'asc'。同じ値は固定の多い順、名前順
+export function sortSkillCostRows(rows, key, dir) {
+  const value = SKILL_COST_SORTS[key] || SKILL_COST_SORTS.ratio;
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const va = value(a);
+    const vb = value(b);
+    const order = typeof va === 'string' ? va.localeCompare(vb) : va === vb ? 0 : va < vb ? -1 : 1;
+    return sign * order || b.resident - a.resident || a.name.localeCompare(b.name);
+  });
 }

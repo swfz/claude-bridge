@@ -1,6 +1,9 @@
 import { describe, it } from 'vitest';
 import assert from 'node:assert/strict';
 import {
+  skillCostRows,
+  skillNameResolver,
+  sortSkillCostRows,
   PERIOD_PRESETS,
   approvalRows,
   approvalSummary,
@@ -144,6 +147,9 @@ describe('使い方の絞り込み', () => {
       approvalList: [['merge', min]],
       skills: { deliver: [2, 5] },
       mcp: {},
+      skillListing: {},
+      skillExec: {},
+      skillSessions: { deliver: 2 },
     });
     assert.equal(summarizePeriod(undefined, { launch: 'all', project: '' }, WEEK), null);
   });
@@ -451,6 +457,79 @@ describe('sessionRows', () => {
     // 調査・編集は分類で出すので数えない
     assert.equal(mainToolFamily([9, 7, 1, 0, 0, 0]), 'Bash');
     assert.equal(mainToolFamily([9, 7, 0, 0, 0, 0]), '');
+  });
+});
+
+describe('スキルのコスパ', () => {
+  it('使ったスキルの名前を一覧の名前（プラグイン:スキル・名前 (別名)）に寄せる', () => {
+    const resolve = skillNameResolver(['commit', 'slack:send', 'a:pdf', 'b:pdf', 'ship-local (ship)']);
+    assert.equal(resolve('commit'), 'commit');
+    assert.equal(resolve('/commit'), 'commit');
+    assert.equal(resolve('send'), 'slack:send');
+    // 2 つのプラグインにある名前は決められない
+    assert.equal(resolve('pdf'), 'pdf');
+    assert.equal(resolve('ship'), 'ship-local (ship)');
+    assert.equal(resolve('ship-local'), 'ship-local (ship)');
+    assert.equal(resolve('other'), 'other');
+  });
+
+  const listings = { s1: { alpha: 10, beta: 20, '': 5 }, s2: { alpha: 10, 'p:gamma': 4 } };
+  const total = {
+    skillListing: { s1: 3, s2: 2 },
+    skillExec: { alpha: [100, 4], gamma: [30, 3], extra: [7, 1] },
+    skillSessions: { alpha: 2, gamma: 1, extra: 1 },
+  };
+  const result = skillCostRows(total, listings);
+  const row = (name) => result.rows.find((r) => r.name === name);
+
+  it('固定は一覧のトークン × 送信数、変動・使用は名前を寄せて足す', () => {
+    assert.deepEqual(row('alpha'), {
+      name: 'alpha',
+      resident: 50,
+      sends: 5,
+      perSend: 10,
+      exec: 100,
+      used: 2,
+      perUse: 50,
+      ratio: 2,
+      unused: false,
+    });
+    assert.deepEqual([row('p:gamma').exec, row('p:gamma').used, row('p:gamma').ratio], [30, 1, 30 / 8]);
+    assert.equal(row('beta').unused, true);
+    // 一覧に無いスキルも出す（固定 0 なので比は出せない）
+    assert.deepEqual([row('extra').resident, row('extra').ratio, row('extra').unused], [0, null, false]);
+  });
+
+  it('未使用の件数・トークンと、一覧全体（分けられない分を含む）に占める割合', () => {
+    assert.equal(result.unsplit, 15);
+    assert.equal(result.unused, 1);
+    assert.equal(result.unusedTokens, 60);
+    assert.equal(result.unusedShare, 60 / (50 + 60 + 8 + 15));
+    // 呼んだ日が期間の外でも、本文を載せて送った分（変動）があれば未使用にしない
+    const carried = skillCostRows(
+      { skillListing: { s1: 1 }, skillExec: { beta: [9, 1] }, skillSessions: {} },
+      listings,
+    );
+    assert.deepEqual(
+      carried.rows.filter((r) => r.unused).map((r) => r.name),
+      ['alpha'],
+    );
+    assert.deepEqual(skillCostRows(null, null), {
+      rows: [],
+      unsplit: 0,
+      unused: 0,
+      unusedTokens: 0,
+      unusedShare: null,
+    });
+  });
+
+  it('並べ替え: 比の昇順は未使用が先・比の無いものが最後、同じ値は固定の多い順', () => {
+    const names = (key, dir) => sortSkillCostRows(result.rows, key, dir).map((r) => r.name);
+    assert.deepEqual(names('ratio', 'asc'), ['beta', 'alpha', 'p:gamma', 'extra']);
+    assert.deepEqual(names('resident', 'desc'), ['beta', 'alpha', 'p:gamma', 'extra']);
+    assert.deepEqual(names('name', 'asc'), ['alpha', 'beta', 'extra', 'p:gamma']);
+    assert.deepEqual(names('perUse', 'desc'), ['alpha', 'p:gamma', 'extra', 'beta']);
+    assert.deepEqual(names('unknown', 'asc'), names('ratio', 'asc'));
   });
 });
 
