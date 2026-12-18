@@ -123,6 +123,31 @@ export function trendPoints(trend, width, height) {
     .join(' ');
 }
 
+// 系列色（--series-1〜5）の数。Analytics 画面と同じ
+const SERIES_COUNT = 5;
+
+// サブエージェントの種別ごとの系列色の番号（1〜5）。出てきた順に割り当て、6 種類目からは巡回する
+export function agentTypeSeries(subagents) {
+  const map = new Map();
+  for (const agent of subagents || []) {
+    const type = agent.agentType || 'agent';
+    if (!map.has(type)) map.set(type, (map.size % SERIES_COUNT) + 1);
+  }
+  return map;
+}
+
+// 中身の内訳の色。分類が多いので、性質の近いものをまとめて同じ色にする（0 = 中立色）
+//   1: Claude の応答 / 2: ツールの結果 / 3: 人の指示・スキル / 4: MCP / 5: サブエージェントの報告
+//   固定部分・添付・要約・推定できない分は会話の中身ではない（または中身が分からない）ので中立色
+export function breakdownSeries(key) {
+  if (key === 'Claude の応答') return 1;
+  if (key.startsWith('ツールの結果')) return 2;
+  if (key === '人の指示' || key === 'スキル・通知など') return 3;
+  if (key.startsWith('MCP: ')) return 4;
+  if (key === 'サブエージェントの報告') return 5;
+  return 0;
+}
+
 // 内訳の表示名と説明。キーはサーバー（session-insight.js）の分類
 const BREAKDOWN_TITLES = {
   固定部分:
