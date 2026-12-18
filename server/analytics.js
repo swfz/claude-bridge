@@ -25,7 +25,8 @@ import { DATA_DIR } from './storage.js';
 // 4: セッションのタイトルを足す
 // 5: MCP ツールの呼び出しを足す
 // 6: ツールの種類別の回数を足す
-const CACHE_VERSION = 6;
+// 7: 人が介入するまでの区間（runs）を足す
+const CACHE_VERSION = 7;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
@@ -39,6 +40,15 @@ const MAX_PENDING_TOOLS = 200;
 // 人の回答を待つツール。待ち時間は稼働に数えない
 const WAIT_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
+// 区間（人が触れるまで Claude が動き続けた間）の終わり方。runs には添字で持つ。
+//   permission … 人がツールを許可・拒否した（permissionDecision.source が user で始まる）
+//   question   … 質問（AskUserQuestion / ExitPlanMode）に答えた
+//   approval   … 承認だけの返事（approvals.js）を送った
+//   interrupt  … 人が止めた（[Request interrupted by user…]）
+//   done       … 応答を終え、次の普通の指示が来た（進行中の指示もここに入れる）。介入ではない
+export const RUN_ENDS = ['permission', 'question', 'approval', 'interrupt', 'done'];
+const RUN_END = Object.fromEntries(RUN_ENDS.map((kind, i) => [kind, i]));
+const INTERRUPT_PREFIX = '[Request interrupted by user';
 // JSON.parse する行を絞る（添付や api-request の行は大きいのに使わない）
 const LINE_MARKERS = [
   '"type":"assistant"',
@@ -69,6 +79,8 @@ export function emptyEntry() {
     skills: [],
     // MCP ツールの呼び出し: [ms, ツール名（mcp__<サーバー>__<ツール>）]
     mcp: [],
+    // 人が介入するまでの区間: [終わった ms, 区間の連続稼働 ms, 終わり方（RUN_ENDS の添字）]
+    runs: [],
     // 日付 -> ツールの種類別の呼び出し回数（TOOL_FAMILIES の順）
     toolsByDay: {},
     // 結果待ちのツール: id -> { wait, agent, commits }
@@ -81,10 +93,26 @@ export function emptyEntry() {
   };
 }
 
-function closeTurn(entry) {
+function closeTurn(entry, end = RUN_END.done) {
   const turn = toTurn(entry.open);
   if (turn) entry.turns.push(turn);
+  closeRun(entry, entry.open?.last, end);
   entry.open = null;
+}
+
+// 前の介入の後に Claude が応答していれば、そこまでを 1 区間として確定する。応答が無ければ
+// （拒否の直後に書かれる中断の印など、同じ介入の続き）数えない
+function closeRun(entry, ms, end) {
+  const { open } = entry;
+  if (!open?.runResponded) return;
+  entry.runs.push([ms, open.run, end]);
+  open.run = 0;
+  open.runResponded = false;
+}
+
+// 進行中の区間（まだ介入されていない）。終わり方は done として扱う
+export function openRun(open) {
+  return open?.runResponded ? [open.last, open.run, RUN_END.done] : null;
 }
 
 // 応答の無かった指示（/clear など）は数えない。指示の文面は一覧に出す長いものだけ残す
@@ -113,7 +141,10 @@ function advance(entry, ms, record, results) {
   open.lastReplyId = record.type === 'assistant' ? record.message?.id : null;
   if (open.ended && !sameReply) {
     open.ended = false;
-    if (isSubagentReport(record)) open.active += gap;
+    if (isSubagentReport(record)) {
+      open.active += gap;
+      open.run += gap;
+    }
     return;
   }
   // 人の回答・許可を待っていた間隔
@@ -121,7 +152,9 @@ function advance(entry, ms, record, results) {
     results.some((tool) => tool.wait) || String(record.permissionDecision?.source || '').startsWith('user');
   if (waited) return;
   const agentRunning = Object.values(entry.tools).some((tool) => tool.agent);
-  open.active += agentRunning ? gap : Math.min(gap, MAX_GAP_MS);
+  const added = agentRunning ? gap : Math.min(gap, MAX_GAP_MS);
+  open.active += added;
+  open.run += added;
 }
 
 function addTokens(entry, date, model, usage) {
@@ -169,6 +202,14 @@ function rememberTool(entry, block) {
   if (ids.length > MAX_PENDING_TOOLS) delete entry.tools[ids[0]];
 }
 
+// ツールの結果・中断の印のレコードが、人の介入にあたるか（RUN_ENDS の添字か null）
+function touchOf(record, results) {
+  if (extractTextContent(record.message, 0).trim().startsWith(INTERRUPT_PREFIX)) return RUN_END.interrupt;
+  if (results.some((tool) => tool.wait)) return RUN_END.question;
+  if (String(record.permissionDecision?.source || '').startsWith('user')) return RUN_END.permission;
+  return null;
+}
+
 const titleText = (text) => snippetText(text).slice(0, TITLE_MAX);
 
 // 1 レコードを集計に足す。sub はサブエージェントの JSONL（先頭の指示は親が渡したタスクなので数えない）
@@ -202,6 +243,7 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
     if (!sub && entry.open) {
       advance(entry, ms, record, []);
       entry.open.responded = true;
+      entry.open.runResponded = true;
       // turn_duration が書かれないターンもあるので、応答が言い終えていれば終わったとみなす
       if (record.message?.stop_reason === 'end_turn') entry.open.ended = true;
     }
@@ -232,7 +274,7 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
     entry.askKind = null;
     entry.command = parseSlashCommand(extractTextContent(record.message))?.name.slice(1) || null;
     entry.titles.first ||= titleText(userPrompt(record));
-    closeTurn(entry);
+    closeTurn(entry, kind ? RUN_END.approval : RUN_END.done);
     entry.open = {
       start: ms,
       active: 0,
@@ -241,6 +283,9 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
       responded: false,
       prompt: prompt.slice(0, PROMPT_MAX),
       approval: kind && [kind, waitMs],
+      // 人が最後に触れてからの連続稼働と、その後に Claude が応答したか
+      run: 0,
+      runResponded: false,
     };
     return;
   }
@@ -251,7 +296,11 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
     results.push(tool);
     if (!block.is_error) for (let i = 0; i < tool.commits; i++) entry.commits.push(ms);
   }
-  if (!sub && entry.open) advance(entry, ms, record, results);
+  if (!sub && entry.open) {
+    advance(entry, ms, record, results);
+    const end = touchOf(record, results);
+    if (end !== null) closeRun(entry, ms, end);
+  }
   // 待っていたツールを外すのは間隔を数えた後（数える間は「サブエージェント待ち」の判定に要る）
   for (const block of content) if (block?.type === 'tool_result') delete entry.tools[block.tool_use_id];
 }
@@ -318,6 +367,8 @@ const emptyDay = () => ({
   skills: {},
   mcp: {},
   tools: TOOL_FAMILIES.map(() => 0),
+  // 人が介入するまでの区間: [連続稼働 ms, 終わり方（RUN_ENDS の添字）]
+  runs: [],
 });
 
 // セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
@@ -374,6 +425,10 @@ function summarize(dir, files, activeSessions) {
         activeMs,
         prompt,
       });
+    }
+    const running = openRun(entry.open);
+    for (const [ms, runMs, end] of running ? [...(entry.runs || []), running] : entry.runs || []) {
+      cellOf(session, localDateKey(new Date(ms))).runs.push([runMs, end]);
     }
     for (const [ms, name, byHuman] of entry.skills) {
       // __proto__ や constructor という名前だと、下の ||= が全オブジェクト共通の prototype を書き換える

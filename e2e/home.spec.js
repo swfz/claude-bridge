@@ -245,6 +245,11 @@ test.describe('ホーム画面', () => {
       models: {},
       approvals: [['merge', 120_000]],
       skills: { deliver: [1, 2] },
+      // 人が介入するまでの区間: 20 分走って次の指示（done）、1 分で許可
+      runs: [
+        [20 * 60_000, 4],
+        [60_000, 0],
+      ],
     });
     const session = (sessionId, project, headless, day) => ({
       sessionId,
@@ -284,9 +289,14 @@ test.describe('ホーム画面', () => {
       page.evaluate(() => {
         globalThis.document.querySelector('.analytics-view').scrollTop = 0;
         const rectOf = (s) => globalThis.document.querySelector(s).getBoundingClientRect();
-        return ['.analytics-slice', '.analytics-heat', '.analytics-tiles', '.cal-scroll', '.analytics-blocks'].map(
-          (s) => [s, rectOf(s).top, rectOf(s).height],
-        );
+        return [
+          '.analytics-slice',
+          '.analytics-heat',
+          '.analytics-tiles',
+          '.analytics-autonomy',
+          '.cal-scroll',
+          '.analytics-blocks',
+        ].map((s) => [s, rectOf(s).top, rectOf(s).height]);
       });
 
     await expect(tile('turns')).toHaveText('2');
@@ -296,6 +306,11 @@ test.describe('ホーム画面', () => {
       view.locator('.analytics-block').filter({ has: page.getByRole('heading', { name: title }) });
     await expect(block('承認だけの返事')).toContainText('指示の 50.0% · 返すまで中央値 2.0分');
     await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('6');
+    // 週ごとの自律度: 今週は対話の 1 セッション分（claude -p は混ぜない）。区間 21 分のうち 20 分が 15 分以上
+    const thisWeekRow = view.locator('.analytics-autonomy-row[data-week="2026-08-10"]');
+    await expect(thisWeekRow.locator('.num')).toHaveText(['11分', '20分', '95.2%', '1']);
+    await expect(thisWeekRow.locator('.analytics-intervention-0')).toHaveCount(1);
+    await expect(view.locator('.analytics-autonomy-row[data-week]')).toHaveCount(12);
 
     // 一番上の期間を全期間にすると、数字と内訳が揃って変わり、位置は変わらない
     const period = view.getByRole('group', { name: '期間', exact: true });
