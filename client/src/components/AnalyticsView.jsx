@@ -2,10 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TbRefresh } from 'react-icons/tb';
 import {
   APPROVAL_TITLE,
+  AUTONOMY_TITLE,
   BUSY_PARTS,
   BUSY_PARTS_TITLE,
+  INTERVENTIONS,
   LAUNCHES,
   PERIOD_PRESETS,
+  RUN_LABELS,
+  RUN_SHARE_TITLE,
   STRETCH_LABELS,
   STRETCH_TITLE,
   approvalRows,
@@ -46,6 +50,7 @@ import { isSensitive, splitSensitive } from '../utils/sensitiveSessions.js';
 import { openSessionTarget } from '../utils/openSession.js';
 import CalendarView from './CalendarView.jsx';
 import SkillCostTable from './SkillCostTable.jsx';
+import LongRunTraits from './LongRunTraits.jsx';
 import SessionDetailDrawer from './SessionDetailDrawer.jsx';
 import './AnalyticsView.css';
 
@@ -149,6 +154,107 @@ function WeekHeatmap({ rows, period, thisWeek, onSelect }) {
         );
       })}
     </div>
+  );
+}
+
+// 割合の積み上げ棒。0 の部分は出さない。合計が 0 なら下地だけ
+function ShareBar({ counts, kind }) {
+  const total = counts.reduce((sum, n) => sum + n, 0);
+  return (
+    <span className="analytics-autonomy-bar">
+      {total > 0 &&
+        counts.map((count, i) =>
+          count > 0 ? (
+            <span key={i} className={`analytics-autonomy-part analytics-${kind}-${i}`} style={{ flexGrow: count }} />
+          ) : null,
+        )}
+    </span>
+  );
+}
+
+const countLines = (labels, counts) => labels.map((label, i) => `${label} ${formatCount(counts[i])}`);
+
+// 週ごとの自律度。1 指示の連続稼働（中央値・P90）、任せられた度合い、人が介入するまでの区間の分布と、介入の内訳。
+// ヒートマップと同じ 12 週で、行のクリックでその週を選ぶ。未取得でも 12 行の枠を出す
+function AutonomyTrend({ rows, period, thisWeek, onSelect }) {
+  const overlapped = (row) => row.period.to >= (period.from ?? '') && row.period.from <= period.to;
+  const runLegend = RUN_LABELS.map((label, i) => (
+    <span key={label} className="analytics-legend-item">
+      <span className={`analytics-swatch analytics-run-${i}`} />
+      {label}
+    </span>
+  ));
+  const interventionLegend = INTERVENTIONS.map(({ key, label }, i) => (
+    <span key={key} className="analytics-legend-item">
+      <span className={`analytics-swatch analytics-intervention-${i}`} />
+      {label}
+    </span>
+  ));
+  return (
+    <section className="analytics-block analytics-autonomy">
+      <h3 title={AUTONOMY_TITLE}>週ごとの自律度</h3>
+      <div className="analytics-note">
+        <span className="analytics-autonomy-legend">区間 {runLegend}</span>
+        <span className="analytics-autonomy-legend">介入 {interventionLegend}</span>
+      </div>
+      <div className="analytics-autonomy-row analytics-autonomy-head">
+        <span>週</span>
+        <span className="num" title={`1 指示の連続稼働の中央値\n${STRETCH_TITLE}`}>
+          中央値
+        </span>
+        <span className="num" title={`1 指示の連続稼働の 90 パーセンタイル\n${STRETCH_TITLE}`}>
+          P90
+        </span>
+        <span className="num" title={RUN_SHARE_TITLE}>
+          任せた度合い
+        </span>
+        <span title={`人が介入するまでの区間の長さの分布（件数の割合）\n${AUTONOMY_TITLE}`}>介入までの区間</span>
+        <span
+          title={`区間を区切った介入の種類（件数の割合）。次の指示で区切れた区間（作業を終えた）は含まない\n${AUTONOMY_TITLE}`}
+        >
+          介入の内訳
+        </span>
+        <span className="num">介入</span>
+      </div>
+      {rows.map((row) => {
+        const partial = row.startMs === thisWeek;
+        const loaded = row.runs !== undefined;
+        const title = loaded
+          ? [
+              `${formatWeekRange(row.startMs)}${partial ? '（途中）' : ''}`,
+              `1 指示の連続稼働 中央値 ${formatStretch(row.medianMs)} · P90 ${formatStretch(row.p90Ms)}（${formatCount(row.turns)} 指示）`,
+              `任せた度合い ${formatShare(row.runShare)}`,
+              `区間 ${formatCount(row.runs)} 件: ${countLines(RUN_LABELS, row.runBuckets).join(' · ')}`,
+              `介入 ${formatCount(row.interventionCount)} 回: ${countLines(
+                INTERVENTIONS.map((item) => item.label),
+                row.interventions,
+              ).join(' · ')}`,
+              `次の指示まで走りきった区間 ${formatCount(row.doneRuns)} 件`,
+            ].join('\n')
+          : undefined;
+        return (
+          <button
+            key={row.key}
+            type="button"
+            className={`analytics-autonomy-row${overlapped(row) ? ' selected' : ''}`}
+            data-week={row.key}
+            title={title}
+            onClick={() => onSelect(row.period)}
+          >
+            <span className="analytics-autonomy-week">
+              {formatStartedAt(row.startMs).split(' ')[0]}
+              {partial && <span className="analytics-heat-partial"> 途中</span>}
+            </span>
+            <span className="num">{formatStretch(row.medianMs)}</span>
+            <span className="num">{formatStretch(row.p90Ms)}</span>
+            <span className="num">{formatShare(row.runShare)}</span>
+            <ShareBar counts={row.runBuckets || []} kind="run" />
+            <ShareBar counts={row.interventions || []} kind="intervention" />
+            <span className="num">{loaded ? formatCount(row.interventionCount) : '—'}</span>
+          </button>
+        );
+      })}
+    </section>
   );
 }
 
@@ -560,6 +666,8 @@ export default function AnalyticsView({
         ))}
       </div>
 
+      <AutonomyTrend rows={rows} period={period} thisWeek={thisWeek} onSelect={setPeriod} />
+
       <CalendarView
         data={visibleCalendar}
         loading={calendarLoading}
@@ -625,6 +733,15 @@ export default function AnalyticsView({
             tab: 'subagents',
           })
         }
+      />
+
+      {/* タイトル・プロジェクト名・スキル名が出るので、共有モードではセンシティブ指定のセッションを除く */}
+      <LongRunTraits
+        sessions={visibleSessions}
+        period={period}
+        slice={slice}
+        loaded={!!analytics}
+        onOpen={(target) => setDetailTarget({ ...target, tab: 'context' })}
       />
 
       <section className="analytics-block">

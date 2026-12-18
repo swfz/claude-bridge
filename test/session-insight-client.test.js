@@ -103,7 +103,7 @@ describe('breakdownTitle', () => {
 });
 
 describe('サブエージェントの表の整形', () => {
-  it('トークンの合計・ツールの回数と内訳・前景/背景・入れ子の深さ', () => {
+  it('トークンの合計・ツールの回数と内訳・フォアグラウンド/バックグラウンド・入れ子の深さ', () => {
     assert.equal(agentTokenTotal({ input: 1, cacheRead: 2, cacheCreation: 3, output: 4 }), 10);
     assert.equal(agentTokenTotal(undefined), 0);
     const many = Array.from({ length: 12 }, (_, i) => [`T${i}`, 12 - i]);
@@ -112,7 +112,10 @@ describe('サブエージェントの表の整形', () => {
     assert.match(summary.title, /^T0 12\n/);
     assert.match(summary.title, /ほか 2 種類\n失敗 2$/);
     assert.deepEqual(agentToolSummary(undefined), { total: 0, title: '' });
-    assert.deepEqual([launchModeLabel(true), launchModeLabel(false), launchModeLabel(null)], ['背景', '前景', '—']);
+    assert.deepEqual(
+      [launchModeLabel(true), launchModeLabel(false), launchModeLabel(null)],
+      ['バックグラウンド', 'フォアグラウンド', '—'],
+    );
     const byId = new Map([
       ['a', { agentId: 'a', parentAgentId: null }],
       ['b', { agentId: 'b', parentAgentId: 'a' }],

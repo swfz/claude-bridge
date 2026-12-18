@@ -22,7 +22,9 @@ import {
   projectOptions,
   shiftPeriod,
   skillRows,
+  percentile,
   summarizePeriod,
+  summarizeRuns,
   weekHeatLevel,
   mainToolFamily,
   mcpRows,
@@ -86,6 +88,12 @@ describe('使い方の絞り込み', () => {
             models: { m: 10, 'adv|advisor': 3 },
             approvals: [['merge', min]],
             skills: { deliver: [2, 1] },
+            // [連続稼働, 終わり方]: 許可・done・承認だけの返事
+            runs: [
+              [min / 2, 0],
+              [20 * min, 4],
+              [4 * min, 2],
+            ],
           }),
         },
       },
@@ -100,6 +108,7 @@ describe('使い方の絞り込み', () => {
             models: { m: 1 },
             approvals: [['proceed', null]],
             skills: { deliver: [0, 4] },
+            runs: [[60 * min, 3]],
           }),
         },
       },
@@ -119,7 +128,15 @@ describe('使い方の絞り込み', () => {
       longTurns: 2,
       longShare: 0.5,
       medianMs: 9 * min,
+      p90Ms: 70 * min,
       buckets: [1, 1, 0, 1, 1],
+      // 区間も claude -p を混ぜない
+      runs: 3,
+      runBuckets: [1, 1, 0, 1],
+      interventions: [1, 0, 1, 0],
+      interventionCount: 2,
+      doneRuns: 1,
+      runShare: 20 / 24.5,
       headlessTurns: 1,
       commits: 2,
       prs: 1,
@@ -140,6 +157,7 @@ describe('使い方の絞り込み', () => {
   it('claude -p を選ぶとその分の連続稼働を数え、プロジェクトと組み合わせられる', () => {
     const headless = last('headless');
     assert.deepEqual([headless.turns, headless.longTurns, headless.activeMs], [1, 1, 7]);
+    assert.deepEqual([headless.interventions, headless.runShare], [[0, 0, 0, 1], 1]);
     const app = last('interactive', 'app');
     assert.deepEqual([app.turns, app.activeMs, app.tokens], [3, 5, 10]);
     assert.equal(last('headless', 'other').activeMs, 0);
@@ -163,7 +181,10 @@ describe('使い方の絞り込み', () => {
       [42, 42, 0, 0],
     );
     const empty = summarizePeriod([], { launch: 'all', project: '' }, WEEK);
-    assert.deepEqual([empty.turns, empty.longShare, empty.medianMs], [0, null, null]);
+    assert.deepEqual(
+      [empty.turns, empty.longShare, empty.medianMs, empty.p90Ms, empty.runShare],
+      [0, null, null, null, null],
+    );
   });
 
   it('ヒートマップは未取得でも 12 週分の枠を返し、日の値を月曜始まりの週に入れる', () => {
@@ -509,5 +530,31 @@ describe('スキルのコスパ', () => {
     assert.deepEqual(names('name', 'asc'), ['alpha', 'beta', 'extra', 'p:gamma']);
     assert.deepEqual(names('perUse', 'desc'), ['alpha', 'p:gamma', 'extra', 'beta']);
     assert.deepEqual(names('unknown', 'asc'), names('ratio', 'asc'));
+  });
+});
+
+describe('percentile / summarizeRuns', () => {
+  it('最近傍順位法で、空なら null', () => {
+    assert.equal(percentile([], 0.9), null);
+    assert.equal(percentile([5], 0.9), 5);
+    assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.9), 9);
+    assert.equal(percentile([3, 1, 2], 0.5), 2);
+  });
+
+  it('区間を長さで分け、介入の種類を数える。done は介入に入れず、知らない種類は捨てる', () => {
+    const min = 60000;
+    const summary = summarizeRuns([
+      [30_000, 0],
+      [min, 1],
+      [5 * min, 2],
+      [15 * min, 3],
+      [10 * min, 4],
+      [2 * min, 9],
+    ]);
+    assert.deepEqual(summary.runBuckets, [1, 2, 2, 1]);
+    assert.deepEqual(summary.interventions, [1, 1, 1, 1]);
+    assert.deepEqual([summary.runs, summary.interventionCount, summary.doneRuns], [6, 4, 1]);
+    assert.equal(summary.runShare, 15 / 33.5);
+    assert.equal(summarizeRuns([]).runShare, null);
   });
 });

@@ -40,7 +40,7 @@ export function SubagentPanel({ insight }) {
       <div className="insight-timeline" role="list" aria-label="サブエージェントのタイムライン">
         <div className="insight-timeline-axis">
           <span>{formatClock(scale?.startMs)}</span>
-          <span>色: 種別 · 塗り: 前景 / 枠: 背景</span>
+          <span>色: 種別 · 塗り: フォアグラウンド / 枠: バックグラウンド</span>
           <span>{formatClock(scale?.endMs, scale?.startMs)}</span>
         </div>
         {subagents.map((agent) => {
@@ -124,7 +124,7 @@ export function SubagentPanel({ insight }) {
                     ? 'ctx —'
                     : `ctx ${agent.avgContextPct}%（最大 ${agent.maxContextPct}%）`}
                 </span>
-                <span title="前景（終わるまで親が待つ）か背景（親は先に進む）か">
+                <span title="フォアグラウンド（終わるまで親が待つ）かバックグラウンド（親は先に進む）か">
                   {launchModeLabel(agent.background)}
                 </span>
               </div>

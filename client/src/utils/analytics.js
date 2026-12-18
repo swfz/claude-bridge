@@ -24,6 +24,25 @@ const APPROVAL_KINDS = [
 ];
 const LONG_WAIT_MS = 30 * 60000;
 
+// 人が介入するまでの区間（サーバーの RUN_ENDS と同じ順）。done は介入ではない（応答を終えて次の指示が来た）
+const RUN_ENDS = ['permission', 'question', 'approval', 'interrupt', 'done'];
+export const INTERVENTIONS = [
+  { key: 'permission', label: '許可・拒否' },
+  { key: 'question', label: '質問への回答' },
+  { key: 'approval', label: '承認だけの返事' },
+  { key: 'interrupt', label: '割り込み' },
+];
+// 区間の長さの区切り（未満）。最後の区分は上限なし
+const RUN_BOUNDS_MS = [1, 5, 15].map((m) => m * 60000);
+export const RUN_LABELS = ['〜1 分', '〜5 分', '〜15 分', '15 分〜'];
+
+export const AUTONOMY_TITLE =
+  '人が触れるまで Claude が動き続けた区間ごとに数える。区間は、ツールの許可・拒否、質問への回答、' +
+  '承認だけの返事、割り込み（Esc などでの中断）、次の指示のどれかで区切る。' +
+  '待っていた時間は含まず、サブエージェントに任せて待っていた時間は含む。サブエージェントの中での許可は数えない。' +
+  '許可・拒否の記録は 2026-10-07 以降にしか無いので、それより前の週は許可で区切れず、区間が長めに出る';
+export const RUN_SHARE_TITLE = `AI 稼働のうち、15 分以上続いた区間の割合（任せられた度合い）\n${AUTONOMY_TITLE}`;
+
 export function dateKey(ms) {
   const d = new Date(ms);
   const pad = (n) => String(n).padStart(2, '0');
@@ -43,7 +62,7 @@ export function addDays(key, days) {
 }
 
 // 期間は {from, to}（ローカル日付。両端を含む）。from が null なら全期間
-const inPeriod = (key, { from, to }) => (!from || key >= from) && key <= to;
+export const inPeriod = (key, { from, to }) => (!from || key >= from) && key <= to;
 
 // 月曜から日曜までの count 週。最後の週は ms を含む週
 export function weeksPeriod(ms, count = 1) {
@@ -107,10 +126,49 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+// 最近傍順位法のパーセンタイル（p は 0〜1）
+export function percentile(values, p) {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)];
+}
+
+const bucketIndex = (bounds, ms) => {
+  const index = bounds.findIndex((bound) => ms < bound);
+  return index === -1 ? bounds.length : index;
+};
+
+// 区間 [連続稼働 ms, 終わり方の添字] の集計。介入の内訳は INTERVENTIONS の順で、done は別に数える
+export function summarizeRuns(runs) {
+  const runBuckets = RUN_LABELS.map(() => 0);
+  const interventions = INTERVENTIONS.map(() => 0);
+  let runMs = 0;
+  let longRunMs = 0;
+  let doneRuns = 0;
+  for (const [ms, end] of runs) {
+    runBuckets[bucketIndex(RUN_BOUNDS_MS, ms)] += 1;
+    runMs += ms;
+    if (ms >= LONG_TURN_MS) longRunMs += ms;
+    if (RUN_ENDS[end] === 'done') doneRuns += 1;
+    else if (end >= 0 && end < interventions.length) interventions[end] += 1;
+  }
+  const interventionCount = interventions.reduce((sum, n) => sum + n, 0);
+  return {
+    runs: runs.length,
+    runBuckets,
+    interventions,
+    interventionCount,
+    doneRuns,
+    // 任せられた度合い。分子と分母はどちらも区間から出す（AI 稼働時間とは数え方が違うため混ぜない）
+    runShare: runMs > 0 ? longRunMs / runMs : null,
+  };
+}
+
 // サーバーのセッション × 日の内訳を、絞り込みと期間に合うものだけ足す。未取得なら null
 export function summarizePeriod(sessions, slice, period) {
   if (!sessions) return null;
   const stretches = [];
+  const runs = [];
   const total = {
     headlessTurns: 0,
     commits: 0,
@@ -146,6 +204,7 @@ export function summarizePeriod(sessions, slice, period) {
       // claude -p は人が間に入らないので、対話と一緒に見るときは連続稼働に混ぜない
       if (!session.headless || slice.launch === 'headless') {
         stretches.push(...day.stretches);
+        runs.push(...(day.runs || []));
         total.approvalList.push(...day.approvals);
       }
       for (const [name, [human, claude]] of Object.entries(day.skills)) {
@@ -162,10 +221,7 @@ export function summarizePeriod(sessions, slice, period) {
     for (const name of usedSkills) total.skillSessions[name] = (total.skillSessions[name] || 0) + 1;
   }
   const buckets = STRETCH_LABELS.map(() => 0);
-  for (const ms of stretches) {
-    const index = STRETCH_BOUNDS_MS.findIndex((bound) => ms < bound);
-    buckets[index === -1 ? buckets.length - 1 : index] += 1;
-  }
+  for (const ms of stretches) buckets[bucketIndex(STRETCH_BOUNDS_MS, ms)] += 1;
   const longTurns = stretches.filter((ms) => ms >= LONG_TURN_MS).length;
   return {
     ...total,
@@ -174,7 +230,9 @@ export function summarizePeriod(sessions, slice, period) {
     longTurns,
     longShare: stretches.length > 0 ? longTurns / stretches.length : null,
     medianMs: median(stretches),
+    p90Ms: percentile(stretches, 0.9),
     buckets,
+    ...summarizeRuns(runs),
   };
 }
 

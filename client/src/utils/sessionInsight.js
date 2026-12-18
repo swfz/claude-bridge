@@ -78,10 +78,10 @@ export function agentToolSummary(tools, errors = 0) {
   return { total, title: lines.join('\n') };
 }
 
-// 前景・背景の表示（分からなければ —）
+// フォアグラウンド・バックグラウンドの表示（分からなければ —）
 export function launchModeLabel(background) {
-  if (background === true) return '背景';
-  if (background === false) return '前景';
+  if (background === true) return 'バックグラウンド';
+  if (background === false) return 'フォアグラウンド';
   return '—';
 }
 

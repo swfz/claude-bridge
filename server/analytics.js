@@ -26,8 +26,10 @@ import { DATA_DIR } from './storage.js';
 // 4: セッションのタイトルを足す
 // 5: MCP ツールの呼び出しを足す
 // 6: ツールの種類別の回数を足す
-// 7: スキルの常駐（一覧）と実行（本文）の推定トークンを足す
-const CACHE_VERSION = 7;
+// 7: 人が介入するまでの区間（runs）を足す
+// 8: 長く走れたセッションの特徴（コンテキスト・圧縮・advisor・サブエージェント・最初の指示）を足す
+// 9: スキルの常駐（一覧）と実行（本文）の推定トークンを足す
+const CACHE_VERSION = 9;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
@@ -41,6 +43,25 @@ const MAX_PENDING_TOOLS = 200;
 // 人の回答を待つツール。待ち時間は稼働に数えない
 const WAIT_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
+// 区間（人が触れるまで Claude が動き続けた間）の終わり方。runs には添字で持つ。
+//   permission … 人がツールを許可・拒否した（permissionDecision.source が user で始まる）
+//   question   … 質問（AskUserQuestion / ExitPlanMode）に答えた
+//   approval   … 承認だけの返事（approvals.js）を送った
+//   interrupt  … 人が止めた（[Request interrupted by user…]）
+//   done       … 応答を終え、次の普通の指示が来た（進行中の指示もここに入れる）。介入ではない
+export const RUN_ENDS = ['permission', 'question', 'approval', 'interrupt', 'done'];
+const RUN_END = Object.fromEntries(RUN_ENDS.map((kind, i) => [kind, i]));
+const INTERRUPT_PREFIX = '[Request interrupted by user';
+
+// 最初の指示に作業の手順や終わりの条件が書いてあるか。チェックボックス・番号付きの手順（2 行以上）・見出し語で見る
+const CHECKLIST_PATTERN = /^\s*[-*]\s+\[[ xX]\]/m;
+const NUMBERED_STEPS_PATTERN = /^\s*\d+[.)]\s+\S[\s\S]*^\s*\d+[.)]\s+\S/m;
+const CRITERIA_PATTERN = /受け入れ条件|完了条件|終了条件|確認観点|チェック項目|acceptance criteria|definition of done/i;
+
+export function hasChecklist(text) {
+  return CHECKLIST_PATTERN.test(text) || NUMBERED_STEPS_PATTERN.test(text) || CRITERIA_PATTERN.test(text);
+}
+
 // JSON.parse する行を絞る（添付や api-request の行は大きいのに使わない）
 const LINE_MARKERS = [
   '"type":"assistant"',
@@ -74,8 +95,13 @@ export function emptyEntry() {
     skills: [],
     // MCP ツールの呼び出し: [ms, ツール名（mcp__<サーバー>__<ツール>）]
     mcp: [],
+    // 人が介入するまでの区間: [終わった ms, 区間の連続稼働 ms, 終わり方（RUN_ENDS の添字）]
+    runs: [],
     // 日付 -> ツールの種類別の呼び出し回数（TOOL_FAMILIES の順）
     toolsByDay: {},
+    // 長く走れたセッションの特徴。first は最初の指示の [文字数, 手順や条件の有無]（文面は残さない）。
+    // days は日付 -> [メインの入力の合計, メインのリクエスト数, 圧縮の回数, advisor の回数, サブエージェントの起動数, うちバックグラウンド]
+    traits: { first: null, days: {} },
     // 結果待ちのツール: id -> { wait, agent, commits }
     tools: {},
     // 日付 -> モデル -> トークン。advisor の分は「<モデル>|advisor」
@@ -90,10 +116,26 @@ export function emptyEntry() {
   };
 }
 
-function closeTurn(entry) {
+function closeTurn(entry, end = RUN_END.done) {
   const turn = toTurn(entry.open);
   if (turn) entry.turns.push(turn);
+  closeRun(entry, entry.open?.last, end);
   entry.open = null;
+}
+
+// 前の介入の後に Claude が応答していれば、そこまでを 1 区間として確定する。応答が無ければ
+// （拒否の直後に書かれる中断の印など、同じ介入の続き）数えない
+function closeRun(entry, ms, end) {
+  const { open } = entry;
+  if (!open?.runResponded) return;
+  entry.runs.push([ms, open.run, end]);
+  open.run = 0;
+  open.runResponded = false;
+}
+
+// 進行中の区間（まだ介入されていない）。終わり方は done として扱う
+export function openRun(open) {
+  return open?.runResponded ? [open.last, open.run, RUN_END.done] : null;
 }
 
 // 応答の無かった指示（/clear など）は数えない。指示の文面は一覧に出す長いものだけ残す
@@ -122,7 +164,10 @@ function advance(entry, ms, record, results) {
   open.lastReplyId = record.type === 'assistant' ? record.message?.id : null;
   if (open.ended && !sameReply) {
     open.ended = false;
-    if (isSubagentReport(record)) open.active += gap;
+    if (isSubagentReport(record)) {
+      open.active += gap;
+      open.run += gap;
+    }
     return;
   }
   // 人の回答・許可を待っていた間隔
@@ -130,7 +175,9 @@ function advance(entry, ms, record, results) {
     results.some((tool) => tool.wait) || String(record.permissionDecision?.source || '').startsWith('user');
   if (waited) return;
   const agentRunning = Object.values(entry.tools).some((tool) => tool.agent);
-  open.active += agentRunning ? gap : Math.min(gap, MAX_GAP_MS);
+  const added = agentRunning ? gap : Math.min(gap, MAX_GAP_MS);
+  open.active += added;
+  open.run += added;
 }
 
 function addTokens(entry, date, model, usage) {
@@ -144,7 +191,10 @@ function addTokens(entry, date, model, usage) {
   day[model] = (day[model] || 0) + total;
 }
 
-function countUsage(entry, record, ms) {
+const emptyTraitDay = () => [0, 0, 0, 0, 0, 0];
+const traitDayOf = (entry, ms) => (entry.traits.days[localDateKey(new Date(ms))] ||= emptyTraitDay());
+
+function countUsage(entry, record, ms, sub) {
   const { usage, model, id } = record.message || {};
   if (!usage || !model || model === '<synthetic>') return;
   // 1 つの応答は content ブロックごとに複数行へ分かれ、同じ usage が書かれる
@@ -154,9 +204,18 @@ function countUsage(entry, record, ms) {
   const date = localDateKey(new Date(ms));
   addTokens(entry, date, model, usage);
   addSkillCost(entry, date);
+  const traits = traitDayOf(entry, ms);
+  // 平均コンテキストはメインだけで見る（サブエージェントは別の会話）
+  if (!sub) {
+    traits[0] +=
+      (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
+    traits[1] += 1;
+  }
   // advisor の分は最上位の usage に含まれず、iterations にだけ書かれる
   for (const iteration of usage.iterations || []) {
-    if (iteration?.type === 'advisor_message') addTokens(entry, date, `${iteration.model || '?'}|advisor`, iteration);
+    if (iteration?.type !== 'advisor_message') continue;
+    addTokens(entry, date, `${iteration.model || '?'}|advisor`, iteration);
+    traits[3] += 1;
   }
 }
 
@@ -177,6 +236,14 @@ function rememberTool(entry, block) {
   entry.tools[block.id] = { wait: WAIT_TOOLS.has(block.name), agent: AGENT_TOOLS.has(block.name), commits };
   const ids = Object.keys(entry.tools);
   if (ids.length > MAX_PENDING_TOOLS) delete entry.tools[ids[0]];
+}
+
+// ツールの結果・中断の印のレコードが、人の介入にあたるか（RUN_ENDS の添字か null）
+function touchOf(record, results) {
+  if (extractTextContent(record.message, 0).trim().startsWith(INTERRUPT_PREFIX)) return RUN_END.interrupt;
+  if (results.some((tool) => tool.wait)) return RUN_END.question;
+  if (String(record.permissionDecision?.source || '').startsWith('user')) return RUN_END.permission;
+  return null;
 }
 
 const titleText = (text) => snippetText(text).slice(0, TITLE_MAX);
@@ -208,6 +275,7 @@ export function accumulateRecord(record, entry, { sub = false, listings = {} } =
   }
   if (record.type === 'system') {
     if (record.subtype === 'turn_duration' && entry.open) entry.open.ended = true;
+    if (record.subtype === 'compact_boundary' && !sub) traitDayOf(entry, ms)[2] += 1;
     return;
   }
   const content = Array.isArray(record.message?.content) ? record.message.content : [];
@@ -215,6 +283,7 @@ export function accumulateRecord(record, entry, { sub = false, listings = {} } =
     if (!sub && entry.open) {
       advance(entry, ms, record, []);
       entry.open.responded = true;
+      entry.open.runResponded = true;
       // turn_duration が書かれないターンもあるので、応答が言い終えていれば終わったとみなす
       if (record.message?.stop_reason === 'end_turn') entry.open.ended = true;
     }
@@ -226,10 +295,15 @@ export function accumulateRecord(record, entry, { sub = false, listings = {} } =
         entry.skills.push([ms, String(block.input.skill).replace(/^\//, ''), 0]);
       }
       if (typeof block.name === 'string' && block.name.startsWith('mcp__')) entry.mcp.push([ms, block.name]);
+      if (AGENT_TOOLS.has(block.name)) {
+        const traits = traitDayOf(entry, ms);
+        traits[4] += 1;
+        if (block.input?.run_in_background === true) traits[5] += 1;
+      }
       const counts = (entry.toolsByDay[localDateKey(new Date(ms))] ||= TOOL_FAMILIES.map(() => 0));
       counts[toolFamilyOf(block.name)] += 1;
     }
-    countUsage(entry, record, ms);
+    countUsage(entry, record, ms, sub);
     return;
   }
   if (record.type !== 'user') return;
@@ -245,7 +319,13 @@ export function accumulateRecord(record, entry, { sub = false, listings = {} } =
     entry.askKind = null;
     entry.command = parseSlashCommand(extractTextContent(record.message))?.name.slice(1) || null;
     entry.titles.first ||= titleText(userPrompt(record));
-    closeTurn(entry);
+    if (!entry.traits.first) {
+      // snippetText は改行を潰すので、手順の判定は潰す前の本文で行う。スラッシュコマンドはコマンド名と引数
+      const raw = extractTextContent(record.message, 0).trim();
+      const text = raw.startsWith('<') ? prompt : raw;
+      entry.traits.first = [text.length, hasChecklist(text)];
+    }
+    closeTurn(entry, kind ? RUN_END.approval : RUN_END.done);
     entry.open = {
       start: ms,
       active: 0,
@@ -254,6 +334,9 @@ export function accumulateRecord(record, entry, { sub = false, listings = {} } =
       responded: false,
       prompt: prompt.slice(0, PROMPT_MAX),
       approval: kind && [kind, waitMs],
+      // 人が最後に触れてからの連続稼働と、その後に Claude が応答したか
+      run: 0,
+      runResponded: false,
     };
     return;
   }
@@ -264,7 +347,11 @@ export function accumulateRecord(record, entry, { sub = false, listings = {} } =
     results.push(tool);
     if (!block.is_error) for (let i = 0; i < tool.commits; i++) entry.commits.push(ms);
   }
-  if (!sub && entry.open) advance(entry, ms, record, results);
+  if (!sub && entry.open) {
+    advance(entry, ms, record, results);
+    const end = touchOf(record, results);
+    if (end !== null) closeRun(entry, ms, end);
+  }
   // 待っていたツールを外すのは間隔を数えた後（数える間は「サブエージェント待ち」の判定に要る）
   for (const block of content) if (block?.type === 'tool_result') delete entry.tools[block.tool_use_id];
 }
@@ -348,6 +435,13 @@ const emptyDay = () => ({
   skillListing: {},
   // スキル名 -> [本文の推定トークン × リクエスト数, リクエスト数]
   skillExec: {},
+  // 人が介入するまでの区間: [連続稼働 ms, 終わり方（RUN_ENDS の添字）]
+  runs: [],
+  // 長く走れたセッションの特徴: メインの入力の合計とリクエスト数（平均コンテキスト用）・圧縮・advisor・サブエージェントの起動数とバックグラウンド
+  context: [0, 0],
+  compactions: 0,
+  advisorCalls: 0,
+  agents: [0, 0],
 });
 
 // セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
@@ -357,7 +451,7 @@ function summarize(dir, files, activeSessions, listings = {}) {
   const sessionOf = (sessionId, projectDir) => {
     let session = sessions.get(sessionId);
     if (!session) {
-      session = { sessionId, projectDir, cwd: null, headless: false, title: '', days: {} };
+      session = { sessionId, projectDir, cwd: null, headless: false, title: '', firstPrompt: null, days: {} };
       sessions.set(sessionId, session);
     }
     return session;
@@ -383,8 +477,22 @@ function summarize(dir, files, activeSessions, listings = {}) {
     }
     const { custom, ai, first } = entry.titles;
     const title = custom || ai || first;
-    // タイトルは本体のもの（サブエージェントの JSONL には書かれない）
-    if (isNew) session.title = title;
+    // タイトルと最初の指示は本体のもの（サブエージェントの JSONL の先頭は親が渡したタスク）
+    if (isNew) {
+      session.title = title;
+      session.firstPrompt = entry.traits.first;
+    }
+    for (const [date, [contextSum, requests, compactions, advisorCalls, agents, background]] of Object.entries(
+      entry.traits.days,
+    )) {
+      const cell = cellOf(session, date);
+      cell.context[0] += contextSum;
+      cell.context[1] += requests;
+      cell.compactions += compactions;
+      cell.advisorCalls += advisorCalls;
+      cell.agents[0] += agents;
+      cell.agents[1] += background;
+    }
     for (const [date, counts] of Object.entries(entry.toolsByDay)) {
       const cell = cellOf(session, date);
       counts.forEach((count, i) => (cell.tools[i] += count));
@@ -406,6 +514,10 @@ function summarize(dir, files, activeSessions, listings = {}) {
         activeMs,
         prompt,
       });
+    }
+    const running = openRun(entry.open);
+    for (const [ms, runMs, end] of running ? [...(entry.runs || []), running] : entry.runs || []) {
+      cellOf(session, localDateKey(new Date(ms))).runs.push([runMs, end]);
     }
     for (const [ms, name, byHuman] of entry.skills) {
       // __proto__ や constructor という名前だと、下の ||= が全オブジェクト共通の prototype を書き換える
