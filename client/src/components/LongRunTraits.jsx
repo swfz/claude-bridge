@@ -67,9 +67,10 @@ function TraitTable({ rows }) {
 // 散布図の大きさ。viewBox の座標で、幅に合わせて拡大縮小する（高さはこの比で決まり、データでは変わらない）
 const WIDTH = 480;
 const HEIGHT = 260;
-const PAD = { left: 52, right: 14, top: 12, bottom: 30 };
 const R_MIN = 3;
 const R_MAX = 12;
+// 最大の点（右上の端）でも円が描画領域からはみ出さないよう、上と右は円の半径ぶん空ける
+const PAD = { left: 52, right: R_MAX + 4, top: R_MAX + 4, bottom: 30 };
 
 function Scatter({ points, onOpen }) {
   const maxTurns = Math.max(1, ...points.map((p) => p.turns));
