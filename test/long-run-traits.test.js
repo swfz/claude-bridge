@@ -101,7 +101,7 @@ describe('traitSessions', () => {
   });
 });
 
-// 長いもの（上位）ほど手順を書き、サブエージェントを背景で動かしているデータ
+// 長いもの（上位）ほど手順を書き、サブエージェントをバックグラウンドで動かしているデータ
 function sample(count = 10) {
   return Array.from({ length: count }, (_, i) => {
     const long = i < 2;

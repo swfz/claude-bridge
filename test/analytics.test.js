@@ -209,7 +209,7 @@ describe('accumulateRecord: 長く走れたセッションの特徴', () => {
     assert.deepEqual(run(records, { sub: true }).traits.days[DAY].slice(0, 2), [0, 0]);
   });
 
-  it('圧縮・advisor・サブエージェントの起動（うち背景）を数える', () => {
+  it('圧縮・advisor・サブエージェントの起動（うちバックグラウンド）を数える', () => {
     const advisor = { input_tokens: 1, iterations: [{ type: 'message' }, { type: 'advisor_message', model: 'o' }] };
     const entry = run([
       prompt(0),

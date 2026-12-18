@@ -358,7 +358,7 @@
   opacity: 0.6;
 }
 
-/* 背景（親は先に進んだ）は枠＋薄い塗り、前景（親が待っていた）と不明は塗り。実行中は行頭の緑のドットで示す */
+/* バックグラウンド（親は先に進んだ）は枠＋薄い塗り、フォアグラウンド（親が待っていた）と不明は塗り。実行中は行頭の緑のドットで示す */
 .insight-timeline-bar.background {
   background: color-mix(in srgb, var(--series, var(--text-secondary)) 22%, transparent);
   border: 1px solid var(--series, var(--text-secondary));

@@ -82,7 +82,7 @@ export function emptyEntry() {
     // 日付 -> ツールの種類別の呼び出し回数（TOOL_FAMILIES の順）
     toolsByDay: {},
     // 長く走れたセッションの特徴。first は最初の指示の [文字数, 手順や条件の有無]（文面は残さない）。
-    // days は日付 -> [メインの入力の合計, メインのリクエスト数, 圧縮の回数, advisor の回数, サブエージェントの起動数, うち背景]
+    // days は日付 -> [メインの入力の合計, メインのリクエスト数, 圧縮の回数, advisor の回数, サブエージェントの起動数, うちバックグラウンド]
     traits: { first: null, days: {} },
     // 結果待ちのツール: id -> { wait, agent, commits }
     tools: {},
@@ -355,7 +355,7 @@ const emptyDay = () => ({
   skills: {},
   mcp: {},
   tools: TOOL_FAMILIES.map(() => 0),
-  // 長く走れたセッションの特徴: メインの入力の合計とリクエスト数（平均コンテキスト用）・圧縮・advisor・サブエージェントの起動数と背景
+  // 長く走れたセッションの特徴: メインの入力の合計とリクエスト数（平均コンテキスト用）・圧縮・advisor・サブエージェントの起動数とバックグラウンド
   context: [0, 0],
   compactions: 0,
   advisorCalls: 0,

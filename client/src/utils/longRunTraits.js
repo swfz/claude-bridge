@@ -129,7 +129,7 @@ const METRICS = [
   { key: 'agents', label: 'サブエージェントの起動（平均）', kind: 'count', of: (rows) => mean(known(rows, 'agents')) },
   {
     key: 'background',
-    label: 'サブエージェントのうち背景',
+    label: 'サブエージェントのうちバックグラウンド実行',
     kind: 'share',
     of: (rows) =>
       ratio(
