@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, stat, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { LONG_TURN_MS, MAX_GAP_MS, accumulateRecord, emptyEntry, getAnalytics } from '../server/analytics.js';
+import {
+  LONG_TURN_MS,
+  MAX_GAP_MS,
+  RUN_ENDS,
+  accumulateRecord,
+  emptyEntry,
+  getAnalytics,
+  openRun,
+} from '../server/analytics.js';
 
 const MIN = 60 * 1000;
 // 週の途中（水曜の正午・ローカル）を基準にする
@@ -99,6 +107,62 @@ describe('accumulateRecord: 連続稼働時間', () => {
     const copied = [prompt(0), reply(1)].map((r) => ({ ...r, forkedFrom: { sessionId: 'x' } }));
     assert.equal(run(copied).open, null);
     assert.equal(run([prompt(0), reply(1)], { sub: true }).open, null);
+  });
+});
+
+// 区間を [分, 終わり方] で見る
+const runsOf = (entry) => entry.runs.map(([, ms, end]) => [ms / MIN, RUN_ENDS[end]]);
+const interrupt = (min, text = '[Request interrupted by user]') => prompt(min, [{ type: 'text', text }]);
+
+describe('accumulateRecord: 人が介入するまでの区間', () => {
+  const approved = { permissionDecision: { decision: 'accept', source: 'user_temporary' } };
+  const rejected = { permissionDecision: { decision: 'reject', source: 'user_reject' } };
+  const auto = { permissionDecision: { decision: 'accept', source: 'config' } };
+
+  it('人の許可・拒否、質問への回答で区切る。自動の許可では区切らない', () => {
+    const entry = run([
+      prompt(0),
+      call(1, 'a', 'Bash'),
+      result(3, 'a', auto),
+      call(4, 'b', 'Bash'),
+      result(20, 'b', approved),
+      call(22, 'q', 'AskUserQuestion'),
+      result(30, 'q'),
+      reply(33),
+    ]);
+    assert.deepEqual(runsOf(entry), [
+      [4, 'permission'],
+      [2, 'question'],
+    ]);
+    // 進行中の区間は done として返す
+    const [ms, runMs, end] = openRun(entry.open);
+    assert.deepEqual([ms, runMs / MIN, RUN_ENDS[end]], [BASE + 33 * MIN, 3, 'done']);
+  });
+
+  it('次の指示で区切る。承認だけの返事なら approval、普通の指示なら done', () => {
+    const entry = run([prompt(0), reply(5), ended(5), prompt(30, 'ok'), reply(32), ended(32), prompt(40, '次はこれ')]);
+    assert.deepEqual(runsOf(entry), [
+      [5, 'approval'],
+      [2, 'done'],
+    ]);
+  });
+
+  it('中断で区切る。拒否の直後に書かれる中断の印は、同じ介入なので数えない', () => {
+    const entry = run([prompt(0), call(1, 'a', 'Bash'), interrupt(6), prompt(7, 'やっぱりこっち'), reply(9)]);
+    assert.deepEqual(runsOf(entry), [[6, 'interrupt']]);
+    const denied = run([
+      prompt(0),
+      call(2, 'a', 'Bash'),
+      result(5, 'a', rejected),
+      interrupt(5, '[Request interrupted by user for tool use]'),
+      prompt(6, '別の方法で'),
+    ]);
+    assert.deepEqual(runsOf(denied), [[2, 'permission']]);
+  });
+
+  it('応答の無いまま次の介入が来ても区間を作らない。サブエージェントの JSONL は見ない', () => {
+    assert.deepEqual(run([prompt(0), prompt(1), reply(3), prompt(4)]).runs.length, 1);
+    assert.deepEqual(run([prompt(0), call(1, 'b', 'Bash'), result(3, 'b', approved)], { sub: true }).runs, []);
   });
 });
 
@@ -208,6 +272,8 @@ describe('getAnalytics', () => {
     assert.deepEqual([main1.cwd, main1.projectDir, main1.headless], ['/home/me/app', '-home-me-app', false]);
     const day = main1.days['2026-11-18'];
     assert.deepEqual(day.stretches, [20 * MIN]);
+    // 進行中の指示の区間も done として日に入る
+    assert.deepEqual(day.runs, [[20 * MIN, RUN_ENDS.indexOf('done')]]);
     // 同じ PR は最初に出たセッションでだけ数える
     const headless = sessionOf(first, 'sess-2');
     assert.equal(headless.headless, true);
