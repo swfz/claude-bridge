@@ -35,12 +35,12 @@ function mainModel(models) {
   return best ? shortModelName(best[0]) : null;
 }
 
-// 期間に指示のあるセッションごとの特徴。「すべて」では claude -p を混ぜない（人が間に入らないので長くなりやすい）
+// 期間に指示のあるセッションごとの特徴。claude -p を外したいときは一番上の絞り込み（起動のしかた）で選ぶので、
+// 「すべて」では claude -p も含める
 export function traitSessions(sessions, { period, slice }) {
-  const launch = slice.launch === 'all' ? 'interactive' : slice.launch;
   const rows = [];
   for (const session of sessions || []) {
-    if (!matchesSlice(session, { ...slice, launch })) continue;
+    if (!matchesSlice(session, slice)) continue;
     let maxStretch = 0;
     let turns = 0;
     let activeMs = 0;

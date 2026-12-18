@@ -75,11 +75,12 @@ describe('traitSessions', () => {
     assert.deepEqual([rows[0].context, rows[0].firstLength, rows[0].firstChecklist], [null, null, null]);
   });
 
-  it('「すべて」では claude -p を混ぜず、claude -p を選べばそれだけにする', () => {
+  it('起動のしかたの絞り込みに従う（「すべて」では claude -p も含める）', () => {
     const sessions = [session('a', { [DAY]: day() }), session('p', { [DAY]: day() }, { headless: true })];
     const ids = (launch) =>
       traitSessions(sessions, { period: PERIOD, slice: { launch, project: '' } }).map((row) => row.sessionId);
-    assert.deepEqual(ids('all'), ['a']);
+    assert.deepEqual(ids('all'), ['a', 'p']);
+    assert.deepEqual(ids('interactive'), ['a']);
     assert.deepEqual(ids('headless'), ['p']);
   });
 
