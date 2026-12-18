@@ -3,6 +3,9 @@
 .traits-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  /* 行の高さも枠に合わせる（auto のままだと表の行数で行が伸び、枠からはみ出して下の一覧に重なる。
+     散布図も伸びた高さに合わせて拡大され、文字が大きくなる） */
+  grid-template-rows: minmax(0, 1fr);
   gap: 32px;
   height: 300px;
 }
