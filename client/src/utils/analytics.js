@@ -62,7 +62,7 @@ export function addDays(key, days) {
 }
 
 // 期間は {from, to}（ローカル日付。両端を含む）。from が null なら全期間
-const inPeriod = (key, { from, to }) => (!from || key >= from) && key <= to;
+export const inPeriod = (key, { from, to }) => (!from || key >= from) && key <= to;
 
 // 月曜から日曜までの count 週。最後の週は ms を含む週
 export function weeksPeriod(ms, count = 1) {

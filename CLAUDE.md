@@ -83,7 +83,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
   - client: `HomeView` `HomeArtifactChips` `RecentPeek` `ActivityPanel` `SessionDetailDrawer` `SessionInsight` `utils/sessionInsight.js` `utils/completionState.js` `utils/heatmap.js`
 - **[docs/analytics.md](docs/analytics.md)** -- Analytics 画面、週間カレンダー、連続稼働の数え方
   - server: `analytics.js` `approvals.js`
-  - client: `AnalyticsView` `CalendarView` `utils/analytics.js` `utils/calendar.js`
+  - client: `AnalyticsView` `CalendarView` `LongRunTraits` `utils/analytics.js` `utils/calendar.js` `utils/longRunTraits.js`
 - **[docs/diff-drawer.md](docs/diff-drawer.md)** -- `/diff` の差分、コミット・ターンの差分、行への指摘、`path:行` からのジャンプ
   - server: `session-diff.js` `session-diff-sources.js`
   - client: `DiffDrawer` `DiffPip` `DiffJumpContext` `hooks/usePipWindow.js` `hooks/useResizableWidth.js` `utils/diff*.js` `utils/fileLineRef.js`

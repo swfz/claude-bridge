@@ -48,6 +48,7 @@ import {
 import { isSensitive, splitSensitive } from '../utils/sensitiveSessions.js';
 import { openSessionTarget } from '../utils/openSession.js';
 import CalendarView from './CalendarView.jsx';
+import LongRunTraits from './LongRunTraits.jsx';
 import SessionDetailDrawer from './SessionDetailDrawer.jsx';
 import './AnalyticsView.css';
 
@@ -722,6 +723,15 @@ export default function AnalyticsView({
             tab: 'subagents',
           })
         }
+      />
+
+      {/* タイトル・プロジェクト名・スキル名が出るので、共有モードではセンシティブ指定のセッションを除く */}
+      <LongRunTraits
+        sessions={visibleSessions}
+        period={period}
+        slice={slice}
+        loaded={!!analytics}
+        onOpen={(target) => setDetailTarget({ ...target, tab: 'context' })}
       />
 
       <section className="analytics-block">
