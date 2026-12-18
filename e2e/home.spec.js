@@ -245,6 +245,13 @@ test.describe('ホーム画面', () => {
       models: {},
       approvals: [['merge', 120_000]],
       skills: { deliver: [1, 2] },
+      skillListing: { s1: 2 },
+      skillExec: { deliver: [300, 3] },
+      // 人が介入するまでの区間: 20 分走って次の指示（done）、1 分で許可
+      runs: [
+        [20 * 60_000, 4],
+        [60_000, 0],
+      ],
     });
     const session = (sessionId, project, headless, day) => ({
       sessionId,
@@ -269,6 +276,7 @@ test.describe('ホーム画面', () => {
               old,
             ],
             longTurns: [],
+            skillListings: { s1: { deliver: 40, blog: 100, idle: 10 } },
             generatedAt: '2026-08-10T09:30:00.000Z',
           }),
         );
@@ -284,9 +292,14 @@ test.describe('ホーム画面', () => {
       page.evaluate(() => {
         globalThis.document.querySelector('.analytics-view').scrollTop = 0;
         const rectOf = (s) => globalThis.document.querySelector(s).getBoundingClientRect();
-        return ['.analytics-slice', '.analytics-heat', '.analytics-tiles', '.cal-scroll', '.analytics-blocks'].map(
-          (s) => [s, rectOf(s).top, rectOf(s).height],
-        );
+        return [
+          '.analytics-slice',
+          '.analytics-heat',
+          '.analytics-tiles',
+          '.analytics-autonomy',
+          '.cal-scroll',
+          '.analytics-blocks',
+        ].map((s) => [s, rectOf(s).top, rectOf(s).height]);
       });
 
     await expect(tile('turns')).toHaveText('2');
@@ -296,6 +309,29 @@ test.describe('ホーム画面', () => {
       view.locator('.analytics-block').filter({ has: page.getByRole('heading', { name: title }) });
     await expect(block('承認だけの返事')).toContainText('指示の 50.0% · 返すまで中央値 2.0分');
     await expect(block('スキルの利用').locator('.analytics-bar-value')).toHaveText('6');
+    // 週ごとの自律度: 今週は対話の 1 セッション分（claude -p は混ぜない）。区間 21 分のうち 20 分が 15 分以上
+    const thisWeekRow = view.locator('.analytics-autonomy-row[data-week="2026-08-10"]');
+    await expect(thisWeekRow.locator('.num')).toHaveText(['11分', '20分', '95.2%', '1']);
+    await expect(thisWeekRow.locator('.analytics-intervention-0')).toHaveCount(1);
+    await expect(view.locator('.analytics-autonomy-row[data-week]')).toHaveCount(12);
+
+    // スキルのコスパ: 既定は比の小さい順（未使用が先）。見出しのクリックで並べ替え、表の高さは変わらない
+    const cost = block('スキルのコスパ');
+    const costNames = cost.locator('.skill-cost-body .skill-cost-row .name');
+    await expect(costNames).toHaveText(['blog', 'idle', 'deliver']);
+    await expect(cost.locator('.analytics-note')).toContainText('未使用 2 件 · 440（一覧の 73.3%）');
+    await expect(cost.locator('.skill-cost-row', { hasText: 'deliver' }).locator('.ratio')).toHaveText('3.75');
+    // クリックで表までスクロールするので、高さと幅で比べる
+    const tableSize = async () => {
+      const { width, height } = await cost.locator('.skill-cost-table').boundingBox();
+      return { width, height };
+    };
+    const tableBox = await tableSize();
+    await cost.getByRole('columnheader', { name: /^固定/ }).click();
+    await expect(costNames).toHaveText(['blog', 'deliver', 'idle']);
+    await cost.getByRole('columnheader', { name: /^固定/ }).click();
+    await expect(costNames).toHaveText(['idle', 'deliver', 'blog']);
+    expect(await tableSize()).toEqual(tableBox);
 
     // 一番上の期間を全期間にすると、数字と内訳が揃って変わり、位置は変わらない
     const period = view.getByRole('group', { name: '期間', exact: true });

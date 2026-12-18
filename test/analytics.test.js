@@ -3,7 +3,16 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, stat, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { LONG_TURN_MS, MAX_GAP_MS, accumulateRecord, emptyEntry, getAnalytics } from '../server/analytics.js';
+import {
+  LONG_TURN_MS,
+  MAX_GAP_MS,
+  RUN_ENDS,
+  accumulateRecord,
+  emptyEntry,
+  getAnalytics,
+  hasChecklist,
+  openRun,
+} from '../server/analytics.js';
 
 const MIN = 60 * 1000;
 // 週の途中（水曜の正午・ローカル）を基準にする
@@ -99,6 +108,62 @@ describe('accumulateRecord: 連続稼働時間', () => {
     const copied = [prompt(0), reply(1)].map((r) => ({ ...r, forkedFrom: { sessionId: 'x' } }));
     assert.equal(run(copied).open, null);
     assert.equal(run([prompt(0), reply(1)], { sub: true }).open, null);
+  });
+});
+
+// 区間を [分, 終わり方] で見る
+const runsOf = (entry) => entry.runs.map(([, ms, end]) => [ms / MIN, RUN_ENDS[end]]);
+const interrupt = (min, text = '[Request interrupted by user]') => prompt(min, [{ type: 'text', text }]);
+
+describe('accumulateRecord: 人が介入するまでの区間', () => {
+  const approved = { permissionDecision: { decision: 'accept', source: 'user_temporary' } };
+  const rejected = { permissionDecision: { decision: 'reject', source: 'user_reject' } };
+  const auto = { permissionDecision: { decision: 'accept', source: 'config' } };
+
+  it('人の許可・拒否、質問への回答で区切る。自動の許可では区切らない', () => {
+    const entry = run([
+      prompt(0),
+      call(1, 'a', 'Bash'),
+      result(3, 'a', auto),
+      call(4, 'b', 'Bash'),
+      result(20, 'b', approved),
+      call(22, 'q', 'AskUserQuestion'),
+      result(30, 'q'),
+      reply(33),
+    ]);
+    assert.deepEqual(runsOf(entry), [
+      [4, 'permission'],
+      [2, 'question'],
+    ]);
+    // 進行中の区間は done として返す
+    const [ms, runMs, end] = openRun(entry.open);
+    assert.deepEqual([ms, runMs / MIN, RUN_ENDS[end]], [BASE + 33 * MIN, 3, 'done']);
+  });
+
+  it('次の指示で区切る。承認だけの返事なら approval、普通の指示なら done', () => {
+    const entry = run([prompt(0), reply(5), ended(5), prompt(30, 'ok'), reply(32), ended(32), prompt(40, '次はこれ')]);
+    assert.deepEqual(runsOf(entry), [
+      [5, 'approval'],
+      [2, 'done'],
+    ]);
+  });
+
+  it('中断で区切る。拒否の直後に書かれる中断の印は、同じ介入なので数えない', () => {
+    const entry = run([prompt(0), call(1, 'a', 'Bash'), interrupt(6), prompt(7, 'やっぱりこっち'), reply(9)]);
+    assert.deepEqual(runsOf(entry), [[6, 'interrupt']]);
+    const denied = run([
+      prompt(0),
+      call(2, 'a', 'Bash'),
+      result(5, 'a', rejected),
+      interrupt(5, '[Request interrupted by user for tool use]'),
+      prompt(6, '別の方法で'),
+    ]);
+    assert.deepEqual(runsOf(denied), [[2, 'permission']]);
+  });
+
+  it('応答の無いまま次の介入が来ても区間を作らない。サブエージェントの JSONL は見ない', () => {
+    assert.deepEqual(run([prompt(0), prompt(1), reply(3), prompt(4)]).runs.length, 1);
+    assert.deepEqual(run([prompt(0), call(1, 'b', 'Bash'), result(3, 'b', approved)], { sub: true }).runs, []);
   });
 });
 
@@ -298,6 +363,56 @@ describe('accumulateRecord: スキル呼び出し後のコスト', () => {
   });
 });
 
+describe('accumulateRecord: 長く走れたセッションの特徴', () => {
+  const DAY = '2026-11-18';
+  const used = (min, id, usage, extra = {}) => ({
+    ...reply(min, { id, model: 'm', usage, ...extra }),
+    requestId: id,
+  });
+
+  it('最初の指示の長さと手順の有無だけを残す（2 つ目以降の指示は見ない）', () => {
+    const entry = run([prompt(0, '- [ ] テスト\n- [ ] docs'), reply(1), prompt(2, '短い')]);
+    assert.deepEqual(entry.traits.first, ['- [ ] テスト\n- [ ] docs'.length, true]);
+    assert.deepEqual(run([prompt(0, '直して'), reply(1)]).traits.first, [3, false]);
+    // スラッシュコマンドはコマンド名と引数で測る
+    const command = prompt(0, '<command-name>/deliver</command-name><command-args>merge</command-args>');
+    assert.deepEqual(run([command, reply(1)]).traits.first, ['/deliver merge'.length, false]);
+    // サブエージェントの先頭は親が渡したタスクなので持たない
+    assert.equal(run([prompt(0, '1. a\n2. b'), reply(1)], { sub: true }).traits.first, null);
+  });
+
+  it('メインの入力の合計とリクエスト数を日別に持つ（同じ応答の行は 1 回、サブエージェントは数えない）', () => {
+    const usage = { input_tokens: 10, cache_read_input_tokens: 100, cache_creation_input_tokens: 5, output_tokens: 7 };
+    const records = [prompt(0), used(1, 'a', usage), used(1, 'a', usage), used(2, 'b', usage)];
+    assert.deepEqual(run(records).traits.days[DAY].slice(0, 2), [230, 2]);
+    assert.deepEqual(run(records, { sub: true }).traits.days[DAY].slice(0, 2), [0, 0]);
+  });
+
+  it('圧縮・advisor・サブエージェントの起動（うちバックグラウンド）を数える', () => {
+    const advisor = { input_tokens: 1, iterations: [{ type: 'message' }, { type: 'advisor_message', model: 'o' }] };
+    const entry = run([
+      prompt(0),
+      { type: 'system', subtype: 'compact_boundary', timestamp: at(1) },
+      used(2, 'a', advisor),
+      call(3, 'g1', 'Agent', { run_in_background: true }),
+      call(4, 'g2', 'Task', {}),
+    ]);
+    assert.deepEqual(entry.traits.days[DAY].slice(2), [1, 1, 2, 1]);
+    // サブエージェントの JSONL の圧縮は数えない
+    const sub = run([{ type: 'system', subtype: 'compact_boundary', timestamp: at(1) }], { sub: true });
+    assert.equal(sub.traits.days[DAY], undefined);
+  });
+
+  it('hasChecklist: チェックボックス・2 行以上の番号付き手順・終わりの条件の見出し語', () => {
+    assert.equal(hasChecklist('- [x] 済み'), true);
+    assert.equal(hasChecklist('1. 調べる\n2) 直す'), true);
+    assert.equal(hasChecklist('1. だけ'), false);
+    assert.equal(hasChecklist('受け入れ条件: テストが通る'), true);
+    assert.equal(hasChecklist('Acceptance Criteria'), true);
+    assert.equal(hasChecklist('直して'), false);
+  });
+});
+
 describe('getAnalytics', () => {
   it('日ごとにまとめ、追記分だけ足し、-p は分布に混ぜない', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
@@ -329,6 +444,8 @@ describe('getAnalytics', () => {
     assert.deepEqual([main1.cwd, main1.projectDir, main1.headless], ['/home/me/app', '-home-me-app', false]);
     const day = main1.days['2026-11-18'];
     assert.deepEqual(day.stretches, [20 * MIN]);
+    // 進行中の指示の区間も done として日に入る
+    assert.deepEqual(day.runs, [[20 * MIN, RUN_ENDS.indexOf('done')]]);
     // 同じ PR は最初に出たセッションでだけ数える
     const headless = sessionOf(first, 'sess-2');
     assert.equal(headless.headless, true);
@@ -460,6 +577,9 @@ describe('getAnalytics', () => {
     const [session] = data.sessions;
     assert.deepEqual([session.cwd, session.headless], ['/w/p', true]);
     assert.deepEqual(session.days['2026-11-18'].models, { m: 10 });
+    // 平均コンテキストと最初の指示は本体のものだけ
+    assert.deepEqual(session.days['2026-11-18'].context, [5, 1]);
+    assert.deepEqual(session.firstPrompt, [3, false]);
     const { activeMs, subagentMs, advisorMs } = session.days['2026-11-18'];
     assert.deepEqual([activeMs, subagentMs, advisorMs], [3 * MIN, 2 * MIN, 0]);
   });

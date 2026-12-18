@@ -572,3 +572,256 @@ body.light-mode .analytics-heat-row[data-metric='approvals'] {
 .analytics-skill-cost-sort.on::after {
   content: ' ▾';
 }
+
+/* スキルのコスパ。件数で下を動かさないよう高さを固定し、見出しの行を残して中をスクロールさせる */
+.skill-cost-table {
+  display: flex;
+  flex-direction: column;
+  height: 360px;
+  font-size: 12px;
+}
+
+.skill-cost-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.skill-cost-head {
+  scrollbar-gutter: stable;
+  overflow-y: hidden;
+}
+
+.skill-cost-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) repeat(7, 64px) minmax(160px, 1.2fr);
+  gap: 8px;
+  align-items: center;
+  height: 26px;
+  padding: 0 4px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.skill-cost-body .skill-cost-row:hover {
+  background: var(--bg-surface);
+}
+
+.skill-cost-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-cost-row .name {
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.skill-cost-row .num {
+  text-align: right;
+}
+
+.skill-cost-head {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+/* 並べ替えの見出し。枠なしの文字で、選択中だけ文字を濃くする */
+.skill-cost-head-cell {
+  display: flex;
+  min-width: 0;
+}
+
+.skill-cost-sort {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.skill-cost-sort.name {
+  justify-content: flex-start;
+}
+
+.skill-cost-sort:hover {
+  background: var(--bg-surface);
+}
+
+.skill-cost-sort.on {
+  color: var(--text-primary);
+}
+
+/* 矢印の幅は常に取っておく（選んだ列で見出しの文字を動かさない） */
+.skill-cost-arrow {
+  display: inline-block;
+  width: 10px;
+  font-size: 8px;
+}
+
+.skill-cost-axis {
+  text-align: center;
+}
+
+/* 一覧に載せているのに期間内に呼んでいないスキル（注意）。比の欄と、見出しの下の件数だけ色を付ける */
+.skill-cost-row .ratio.unused,
+.skill-cost-unused {
+  color: var(--warning);
+}
+
+.skill-cost-unsplit {
+  margin-left: 4px;
+}
+
+.skill-cost-legend {
+  margin-left: auto;
+}
+
+.skill-cost-legend .analytics-swatch + .analytics-swatch {
+  margin-left: 8px;
+}
+
+/* 中央の軸から、固定は左・変動は右へ伸ばす */
+.skill-cost-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 8px;
+}
+
+.skill-cost-half {
+  display: flex;
+  min-width: 0;
+}
+
+.skill-cost-half.resident {
+  justify-content: flex-end;
+  border-right: 1px solid var(--border);
+}
+
+.skill-cost-fill {
+  height: 100%;
+  min-width: 0;
+}
+
+.skill-cost-half.resident .skill-cost-fill,
+.skill-cost-resident {
+  background: var(--series-1);
+}
+
+.skill-cost-half.exec .skill-cost-fill,
+.skill-cost-exec {
+  background: var(--series-2);
+}
+/* 週ごとの自律度。ヒートマップと同じ 12 週を 1 行ずつ。未取得でも行の高さは同じ */
+.analytics-autonomy-row {
+  display: grid;
+  grid-template-columns: 64px 64px 64px 80px minmax(0, 1fr) minmax(0, 1fr) 44px;
+  align-items: center;
+  column-gap: 12px;
+  width: 100%;
+  height: 22px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 3px;
+  background: none;
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+button.analytics-autonomy-row {
+  cursor: pointer;
+}
+
+button.analytics-autonomy-row:hover {
+  background: var(--bg-surface);
+}
+
+.analytics-autonomy-head {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.analytics-autonomy-row .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.analytics-autonomy-week {
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+/* 期間に重なる週は、ヒートマップの見出しと同じく太字で示す */
+.analytics-autonomy-row.selected .analytics-autonomy-week {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.analytics-autonomy-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 12px;
+}
+
+.analytics-autonomy-bar {
+  display: flex;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--heat-0);
+}
+
+/* 0 でない部分は細くても見えるよう、幅の下限を持たせる */
+.analytics-autonomy-part {
+  min-width: 2px;
+}
+
+/* 区間の長さは量なので、1 色（series-5。介入の種類の series-1〜4 と重ねない）の濃淡で短い→長いを薄い→濃いにする。
+   一番薄い段も下地（--heat-0）と見分けられるよう、ヒートマップより濃いめから始める */
+.analytics-run-0 {
+  background: color-mix(in oklab, var(--series-5) 32%, var(--heat-0));
+}
+
+.analytics-run-1 {
+  background: color-mix(in oklab, var(--series-5) 55%, var(--heat-0));
+}
+
+.analytics-run-2 {
+  background: color-mix(in oklab, var(--series-5) 78%, var(--heat-0));
+}
+
+.analytics-run-3 {
+  background: var(--series-5);
+}
+
+/* 介入の種類。隣り合っても見分けられる系列色の並び順で使う */
+.analytics-intervention-0 {
+  background: var(--series-1);
+}
+
+.analytics-intervention-1 {
+  background: var(--series-2);
+}
+
+.analytics-intervention-2 {
+  background: var(--series-3);
+}
+
+.analytics-intervention-3 {
+  background: var(--series-4);
+}
