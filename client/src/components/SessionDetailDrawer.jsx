@@ -8,9 +8,14 @@ import {
   relativeToCwd,
   targetTurnIndexes,
 } from '../utils/sessionTurns.js';
+import useResizableWidth from '../hooks/useResizableWidth.js';
 import './SessionDetailDrawer.css';
 import SessionIdCopy from './SessionIdCopy.jsx';
 import { ContextPanel, SubagentPanel } from './SessionInsight.jsx';
+
+// 選んだ幅を覚える localStorage のキー。最小幅は CSS の min-width と同じ
+export const SESSION_DETAIL_WIDTH_STORAGE_KEY = 'sessionDetailWidth';
+const DRAWER_MIN_WIDTH = 420;
 
 const TABS = [
   { key: 'turns', label: 'ターン' },
@@ -28,6 +33,17 @@ export default function SessionDetailDrawer({ target, data, onRequest, insight, 
   const sessionId = target?.sessionId;
   const projectDir = target?.projectDir;
   const [tab, setTab] = useState(target?.tab || 'turns');
+  const drawerRef = useRef(null);
+  const { width: resizedWidth, handleProps: resizeHandleProps } = useResizableWidth({
+    elementRef: drawerRef,
+    storageKey: SESSION_DETAIL_WIDTH_STORAGE_KEY,
+    min: DRAWER_MIN_WIDTH,
+    label: 'セッション詳細の幅を変える',
+  });
+  // 背景のクリックで閉じるのは、押し始めも背景だったときだけ（幅のつまみをドラッグして背景で離すと、
+  // click は共通の祖先＝背景に届き、閉じてしまうため）
+  const downOnOverlayRef = useRef(false);
+  const drawerStyle = resizedWidth != null ? { width: resizedWidth, maxWidth: 'none', minWidth: 0 } : undefined;
   // 開いたまま別のセッションに切り替わったら、そのセッションの開き方のタブに戻す
   const [shownSession, setShownSession] = useState(sessionId);
   if (shownSession !== sessionId) {
@@ -75,8 +91,15 @@ export default function SessionDetailDrawer({ target, data, onRequest, insight, 
   }, [targets]);
 
   return (
-    <div className="session-detail-overlay" onClick={onClose}>
-      <aside className="session-detail" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="session-detail-overlay"
+      onMouseDown={(e) => (downOnOverlayRef.current = e.target === e.currentTarget)}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && downOnOverlayRef.current) onClose();
+      }}
+    >
+      <aside className="session-detail" ref={drawerRef} style={drawerStyle}>
+        <div className="session-detail-resize" {...resizeHandleProps} />
         <header className="session-detail-header">
           <div className="session-detail-title-area">
             <span className="session-detail-title">{target.title || sessionId.slice(0, 8)}</span>

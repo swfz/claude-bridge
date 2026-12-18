@@ -17,8 +17,30 @@
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
+  position: relative;
   box-shadow: -4px 0 20px rgba(0, 0, 0, 0.3);
   animation: session-detail-slide-in 0.2s ease-out;
+}
+
+/* 左端の幅のつまみ（差分ドロワーと同じ）。内側に重ねるだけで、出し入れ・ホバーで周りを動かさない */
+.session-detail-resize {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  cursor: col-resize;
+  z-index: 10;
+}
+
+.session-detail-resize:hover,
+.session-detail-resize:active {
+  background: var(--border);
+}
+
+.session-detail-resize:focus-visible {
+  outline: none;
+  background: var(--accent);
 }
 
 @keyframes session-detail-slide-in {
@@ -217,8 +239,14 @@
 }
 
 @media (max-width: 640px) {
+  /* 狭い画面では幅を覚えていても画面いっぱい（つまみの inline style より優先する） */
   .session-detail {
-    width: 100%;
+    width: 100% !important;
+    min-width: 0;
+  }
+
+  .session-detail-resize {
+    display: none;
   }
 
   .session-turn-head {
