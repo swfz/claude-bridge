@@ -18,6 +18,8 @@ import {
   sumBusyParts,
   projectOptions,
   shiftPeriod,
+  percentile,
+  skillCostRows,
   skillRows,
   summarizePeriod,
   weekHeatLevel,
@@ -127,6 +129,7 @@ describe('使い方の絞り込み', () => {
       approvalList: [['merge', min]],
       skills: { deliver: [2, 5] },
       mcp: {},
+      skillCosts: [],
     });
     assert.equal(summarizePeriod(undefined, { launch: 'all', project: '' }, WEEK), null);
   });
@@ -430,5 +433,76 @@ describe('sessionRows', () => {
     // 調査・編集は分類で出すので数えない
     assert.equal(mainToolFamily([9, 7, 1, 0, 0, 0]), 'Bash');
     assert.equal(mainToolFamily([9, 7, 0, 0, 0, 0]), '');
+  });
+});
+
+describe('スキルの重さ', () => {
+  it('percentile は標本の値そのものを返す（最近傍順位法）', () => {
+    assert.equal(percentile([], 0.5), null);
+    assert.equal(percentile([5], 0.9), 5);
+    assert.equal(percentile([4, 1, 3, 2], 0.5), 2);
+    assert.equal(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 0.9), 9);
+  });
+
+  it('スキルごとに中央値・P90・合計を出し、指定した列の大きい順に並べる', () => {
+    // [名前, 人が打ったか, トークン, 出力, 連続稼働, サブエージェント数, ツール数, 滞留]
+    const samples = [
+      ['commit', 1, 100, 10, 60000, 0, 2, 50],
+      ['commit', 0, 300, 30, 120000, 1, 4, 150],
+      ['commit', 0, 200, 20, 90000, 0, 3, 100],
+      ['review', 0, 150, 90, 600000, 3, 20, 10],
+    ];
+    const rows = skillCostRows(samples);
+    assert.deepEqual(
+      rows.map((row) => [row.key, row.runs, row.human, row.tokens, row.tokensP90, row.output, row.activeMs]),
+      [
+        ['commit', 3, 1, 200, 300, 20, 90000],
+        ['review', 1, 0, 150, 150, 90, 600000],
+      ],
+    );
+    assert.deepEqual([rows[0].totalTokens, rows[0].totalResident, rows[0].resident], [600, 300, 100]);
+    assert.deepEqual(
+      skillCostRows(samples, 'activeMs').map((row) => row.key),
+      ['review', 'commit'],
+    );
+    assert.deepEqual(skillCostRows(undefined), []);
+  });
+
+  it('summarizePeriod が期間内の標本を集める（無い日は空）', () => {
+    const sessions = [
+      {
+        sessionId: 'a',
+        cwd: '/w/app',
+        headless: false,
+        days: {
+          '2026-11-16': {
+            stretches: [],
+            commits: 0,
+            prs: 0,
+            activeMs: 0,
+            models: {},
+            approvals: [],
+            skills: {},
+            skillCosts: [['x', 0, 1, 1, 0, 0, 0, 0]],
+          },
+          '2026-11-17': { stretches: [], commits: 0, prs: 0, activeMs: 0, models: {}, approvals: [], skills: {} },
+          '2026-11-01': {
+            stretches: [],
+            commits: 0,
+            prs: 0,
+            activeMs: 0,
+            models: {},
+            approvals: [],
+            skills: {},
+            skillCosts: [['y', 0, 1, 1, 0, 0, 0, 0]],
+          },
+        },
+      },
+    ];
+    const total = summarizePeriod(sessions, { launch: 'all', project: '' }, WEEK);
+    assert.deepEqual(
+      total.skillCosts.map((sample) => sample[0]),
+      ['x'],
+    );
   });
 });

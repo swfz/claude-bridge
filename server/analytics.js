@@ -25,7 +25,8 @@ import { DATA_DIR } from './storage.js';
 // 4: セッションのタイトルを足す
 // 5: MCP ツールの呼び出しを足す
 // 6: ツールの種類別の回数を足す
-const CACHE_VERSION = 6;
+// 7: スキル呼び出し後のコストと本文の滞留を足す
+const CACHE_VERSION = 7;
 const CACHE_FILE = join(DATA_DIR, 'analytics.json');
 // 「長く任せられた」とみなす連続稼働時間
 export const LONG_TURN_MS = 15 * 60 * 1000;
@@ -47,7 +48,13 @@ const LINE_MARKERS = [
   '"type":"pr-link"',
   '"type":"ai-title"',
   '"type":"custom-title"',
+  // 圧縮の後に、呼び出し済みのスキルの本文を載せ直した添付
+  '"invoked_skills"',
 ];
+// 本文の量を測れないとき（セッションの最初の応答・圧縮の直後）は 1 文字 = 1 トークンとみなす。
+// 測れたときも、間に足された添付などで膨らむので、本文の文字数のこの倍までに抑える
+// （1 トークンあたりの文字数はセッションで 0.8〜1.4。docs/home.md のコンテキストの推定）
+const BODY_TOKENS_PER_CHAR = 1.25;
 
 export function emptyEntry() {
   return {
@@ -69,6 +76,22 @@ export function emptyEntry() {
     skills: [],
     // MCP ツールの呼び出し: [ms, ツール名（mcp__<サーバー>__<ツール>）]
     mcp: [],
+    // スキル呼び出し後のコスト（本体の JSONL だけ）。1 回ごとに、次の人の指示か次のスキル呼び出しまでを数える:
+    // { ms, name, human, end, active0, activeMs, tokens, output, tools, chars, body, stay }
+    // body は本文のトークン数（測れた値か文字数）、stay は本文を載せて送ったリクエスト数
+    skillRuns: [],
+    // 数えている途中の skillRuns の添字
+    runAt: null,
+    // 本文がコンテキストに載っている skillRuns の添字（圧縮で外れ、載せ直されたら戻る）
+    resident: [],
+    // 次の応答で本文の量を測る skillRuns の添字
+    pendingBody: [],
+    // 直前の応答の入力（input + cache_creation + cache_read）と出力。本文の量をコンテキストの増え方から測るため
+    lastCtx: null,
+    lastOut: 0,
+    // このファイルの最初の時刻と、全リクエストの [トークン, 出力]。サブエージェントの分をスキルに足すのに使う
+    firstMs: null,
+    spend: [0, 0],
     // 日付 -> ツールの種類別の呼び出し回数（TOOL_FAMILIES の順）
     toolsByDay: {},
     // 結果待ちのツール: id -> { wait, agent, commits }
@@ -135,7 +158,13 @@ function addTokens(entry, date, model, usage) {
   day[model] = (day[model] || 0) + total;
 }
 
-function countUsage(entry, record, ms) {
+const tokensOf = (usage) =>
+  (usage.input_tokens || 0) +
+  (usage.output_tokens || 0) +
+  (usage.cache_creation_input_tokens || 0) +
+  (usage.cache_read_input_tokens || 0);
+
+function countUsage(entry, record, ms, sub) {
   const { usage, model, id } = record.message || {};
   if (!usage || !model || model === '<synthetic>') return;
   // 1 つの応答は content ブロックごとに複数行へ分かれ、同じ usage が書かれる
@@ -144,9 +173,92 @@ function countUsage(entry, record, ms) {
   entry.lastUsageKey = key;
   const date = localDateKey(new Date(ms));
   addTokens(entry, date, model, usage);
+  let total = tokensOf(usage);
   // advisor の分は最上位の usage に含まれず、iterations にだけ書かれる
   for (const iteration of usage.iterations || []) {
-    if (iteration?.type === 'advisor_message') addTokens(entry, date, `${iteration.model || '?'}|advisor`, iteration);
+    if (iteration?.type !== 'advisor_message') continue;
+    addTokens(entry, date, `${iteration.model || '?'}|advisor`, iteration);
+    total += tokensOf(iteration);
+  }
+  const output = usage.output_tokens || 0;
+  entry.spend[0] += total;
+  entry.spend[1] += output;
+  if (!sub) countSkillRequest(entry, usage, total, output);
+}
+
+// 本体のリクエスト 1 回を、数えている途中のスキルと、本文が載っているスキルに足す
+function countSkillRequest(entry, usage, total, output) {
+  const context =
+    (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
+  // 本文の量は「今回の入力 − 前回の入力 − 前回の出力」（その間に足された分）。測れなければ文字数
+  for (const index of entry.pendingBody) {
+    const run = entry.skillRuns[index];
+    const cap = Math.ceil(run.chars * BODY_TOKENS_PER_CHAR);
+    run.body = entry.lastCtx === null ? run.chars : Math.min(cap, Math.max(0, context - entry.lastCtx - entry.lastOut));
+  }
+  entry.pendingBody = [];
+  for (const index of entry.resident) entry.skillRuns[index].stay += 1;
+  const run = entry.runAt === null ? null : entry.skillRuns[entry.runAt];
+  if (run) {
+    run.tokens += total;
+    run.output += output;
+  }
+  entry.lastCtx = context;
+  entry.lastOut = output;
+}
+
+// スキル呼び出し後のコストを数え始める。前のスキルの分はここで締める（1 つの指示で続けて呼んだ分を重ねて数えない）
+function openSkillRun(entry, ms, name, human) {
+  closeSkillRun(entry, ms);
+  entry.skillRuns.push({
+    ms,
+    name,
+    human,
+    end: null,
+    active0: entry.open?.active ?? 0,
+    activeMs: null,
+    tokens: 0,
+    output: 0,
+    tools: 0,
+    chars: 0,
+    body: null,
+    stay: 0,
+  });
+  entry.runAt = entry.skillRuns.length - 1;
+}
+
+function closeSkillRun(entry, ms) {
+  if (entry.runAt === null) return;
+  const run = entry.skillRuns[entry.runAt];
+  run.end = ms;
+  run.activeMs = runActiveMs(run, entry.open);
+  entry.runAt = null;
+}
+
+// スキルを呼んでからの連続稼働（指示の連続稼働の差）。指示の中でしか数えないので、指示が無ければ 0
+const runActiveMs = (run, open) => (open ? Math.max(0, open.active - run.active0) : 0);
+
+// 展開されたスキルの本文。人が打ったコマンドなら新しく数え始め、Skill ツールなら呼び出しで始めた分に付ける
+function addSkillBody(entry, ms, record, name) {
+  if (name) openSkillRun(entry, ms, name, 1);
+  const index = entry.runAt;
+  const run = index === null ? null : entry.skillRuns[index];
+  if (!run || run.chars > 0) return;
+  run.chars = extractTextContent(record.message, 0).length;
+  entry.pendingBody.push(index);
+  entry.resident.push(index);
+}
+
+// 圧縮の後に載せ直されたスキルは、その名前の最後の呼び出しの本文がまた載っているとみなす
+function restoreResident(entry, skills) {
+  for (const skill of Array.isArray(skills) ? skills : []) {
+    const name = typeof skill?.name === 'string' ? skill.name.replace(/^\//, '') : '';
+    for (let i = entry.skillRuns.length - 1; i >= 0; i--) {
+      const run = entry.skillRuns[i];
+      if (run.chars === 0 || (run.name !== name && run.name.split(':').pop() !== name)) continue;
+      if (!entry.resident.includes(i)) entry.resident.push(i);
+      break;
+    }
   }
 }
 
@@ -186,8 +298,13 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
     if (typeof record.aiTitle === 'string') entry.titles.ai = titleText(record.aiTitle) || entry.titles.ai;
     return;
   }
+  if (record.type === 'attachment') {
+    if (!sub && record.attachment?.type === 'invoked_skills') restoreResident(entry, record.attachment.skills);
+    return;
+  }
   const ms = Date.parse(record.timestamp);
   if (Number.isNaN(ms)) return;
+  entry.firstMs ??= ms;
 
   if (record.type === 'pr-link') {
     if (record.prUrl) entry.prs[record.prUrl] = Math.min(entry.prs[record.prUrl] ?? ms, ms);
@@ -195,6 +312,11 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
   }
   if (record.type === 'system') {
     if (record.subtype === 'turn_duration' && entry.open) entry.open.ended = true;
+    // 圧縮で本文はコンテキストから外れる（載せ直された分は invoked_skills の添付で戻す）。入力の量も測り直す
+    if (record.subtype === 'compact_boundary') {
+      entry.resident = [];
+      entry.lastCtx = null;
+    }
     return;
   }
   const content = Array.isArray(record.message?.content) ? record.message.content : [];
@@ -205,24 +327,32 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
       // turn_duration が書かれないターンもあるので、応答が言い終えていれば終わったとみなす
       if (record.message?.stop_reason === 'end_turn') entry.open.ended = true;
     }
+    // スキルを呼んだ応答の分は、呼ぶ前のスキル（あれば）に入れるので、呼び出しを見る前に数える
+    countUsage(entry, record, ms, sub);
     for (const block of content) {
       if (block?.type === 'text' && block.text?.trim()) entry.askKind = askKindOf(block.text);
       if (block?.type !== 'tool_use' || !block.id) continue;
       rememberTool(entry, block);
+      const run = sub || entry.runAt === null ? null : entry.skillRuns[entry.runAt];
       if (block.name === 'Skill' && block.input?.skill) {
-        entry.skills.push([ms, String(block.input.skill).replace(/^\//, ''), 0]);
+        const name = String(block.input.skill).replace(/^\//, '');
+        entry.skills.push([ms, name, 0]);
+        if (!sub) openSkillRun(entry, ms, name, 0);
+      } else if (run) {
+        run.tools += 1;
       }
       if (typeof block.name === 'string' && block.name.startsWith('mcp__')) entry.mcp.push([ms, block.name]);
       const counts = (entry.toolsByDay[localDateKey(new Date(ms))] ||= TOOL_FAMILIES.map(() => 0));
       counts[toolFamilyOf(block.name)] += 1;
     }
-    countUsage(entry, record, ms);
     return;
   }
   if (record.type !== 'user') return;
 
   // 組み込みコマンド（/model など）の後には SKILL.md が展開されない
-  if (entry.command && skillNameOf(record)) entry.skills.push([ms, entry.command, 1]);
+  const bodyOf = skillNameOf(record);
+  if (entry.command && bodyOf) entry.skills.push([ms, entry.command, 1]);
+  if (bodyOf && !sub) addSkillBody(entry, ms, record, entry.command);
   entry.command = null;
 
   const prompt = sub ? '' : turnPrompt(record);
@@ -232,6 +362,7 @@ export function accumulateRecord(record, entry, { sub = false } = {}) {
     entry.askKind = null;
     entry.command = parseSlashCommand(extractTextContent(record.message))?.name.slice(1) || null;
     entry.titles.first ||= titleText(userPrompt(record));
+    closeSkillRun(entry, ms);
     closeTurn(entry);
     entry.open = {
       start: ms,
@@ -318,7 +449,33 @@ const emptyDay = () => ({
   skills: {},
   mcp: {},
   tools: TOOL_FAMILIES.map(() => 0),
+  // スキル呼び出し 1 回ごとの標本（呼んだ日に置く。中央値は画面側で出す）:
+  // [名前, 人が打ったなら 1, トークン, 出力, 連続稼働 ms, サブエージェント数, ツール呼び出し数, 本文の滞留トークン]
+  skillCosts: [],
 });
+
+// 本体の JSONL のスキル呼び出しを標本にする。サブエージェントの分は後から足す
+function skillSamples(entry) {
+  return entry.skillRuns.map((run, index) => ({
+    run,
+    end: run.end,
+    agents: 0,
+    tokens: run.tokens,
+    output: run.output,
+    // 数えている途中の分は今の連続稼働までで出す
+    activeMs: index === entry.runAt ? runActiveMs(run, entry.open) : run.activeMs,
+  }));
+}
+
+// サブエージェントは、始まった時刻を含むスキルの呼び出しに丸ごと足す（スキルの後も走り続けた分も含む）
+function addSubagentSpend(samples, entry) {
+  if (!samples || entry.firstMs === null) return;
+  const sample = samples.find(({ run, end }) => run.ms <= entry.firstMs && (end === null || entry.firstMs < end));
+  if (!sample) return;
+  sample.agents += 1;
+  sample.tokens += entry.spend[0];
+  sample.output += entry.spend[1];
+}
 
 // セッション × 日（ローカル日付）の内訳にする。画面が期間と使い方（対話 / claude -p・プロジェクト）で絞り込んで足すので、
 // 足し合わせられない中央値などはここでは出さない
@@ -335,6 +492,8 @@ function summarize(dir, files, activeSessions) {
   const cellOf = (session, date) => (session.days[date] ||= emptyDay());
   const longTurns = { interactive: [], headless: [] };
   const prs = new Map();
+  // セッション -> 本体のスキル呼び出しの標本
+  const skillSamplesOf = new Map();
 
   // 本体を先に見る（cwd と対話 / claude -p の別は本体のものを使う）
   const entries = Object.entries(files)
@@ -349,6 +508,8 @@ function summarize(dir, files, activeSessions) {
       session.cwd = entry.cwd;
       session.headless = entry.headless === true;
     }
+    if (parts.length === 2) skillSamplesOf.set(sessionId, skillSamples(entry));
+    else addSubagentSpend(skillSamplesOf.get(sessionId), entry);
     const { custom, ai, first } = entry.titles;
     const title = custom || ai || first;
     // タイトルは本体のもの（サブエージェントの JSONL には書かれない）
@@ -397,6 +558,14 @@ function summarize(dir, files, activeSessions) {
     for (const [date, models] of Object.entries(entry.tokens)) {
       const cell = cellOf(session, date);
       for (const [model, tokens] of Object.entries(models)) cell.models[model] = (cell.models[model] || 0) + tokens;
+    }
+  }
+  for (const [sessionId, samples] of skillSamplesOf) {
+    const session = sessions.get(sessionId);
+    for (const { run, agents, tokens, output, activeMs } of samples) {
+      const cell = cellOf(session, localDateKey(new Date(run.ms)));
+      const resident = (run.body ?? 0) * run.stay;
+      cell.skillCosts.push([run.name, run.human, tokens, output, activeMs, agents, run.tools, resident]);
     }
   }
   // 同じ PR は複数のセッションに出るので、最初に出たセッション・日で 1 回だけ数える

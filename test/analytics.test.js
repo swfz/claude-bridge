@@ -177,6 +177,88 @@ describe('accumulateRecord: 承認だけの返事とスキル', () => {
   });
 });
 
+describe('accumulateRecord: スキル呼び出し後のコスト', () => {
+  const usage = (input, output, cacheRead = 0) => ({
+    input_tokens: input,
+    output_tokens: output,
+    cache_read_input_tokens: cacheRead,
+  });
+  // 応答ごとに別の id を付ける（同じ id は同じ応答の続きとして usage を 1 回しか数えない）
+  const spent = (min, id, u, content = [{ type: 'text', text: 'はい' }]) =>
+    reply(min, { id, model: 'm', usage: u, content });
+  const body = (min, text) => ({ ...prompt(min, text), isMeta: true, invokedSkill: { name: 'x' } });
+  const command = (min, name) =>
+    prompt(min, `<command-message>x</command-message>\n<command-name>/${name}</command-name>`);
+
+  it('次の人の指示か次のスキル呼び出しまでの、トークン・出力・ツール数・連続稼働を数える', () => {
+    const entry = run([
+      prompt(0, '始めて'),
+      spent(0, 'r0', usage(100, 10)),
+      {
+        ...call(1, 's1', 'Skill', { skill: 'commit' }),
+        message: {
+          ...call(1, 's1', 'Skill').message,
+          id: 'r1',
+          model: 'm',
+          usage: usage(120, 5),
+          content: [{ type: 'tool_use', id: 's1', name: 'Skill', input: { skill: 'commit' } }],
+        },
+      },
+      result(1, 's1'),
+      body(1, 'b'.repeat(40)),
+      spent(2, 'r2', usage(200, 20), [{ type: 'tool_use', id: 'b1', name: 'Bash', input: {} }]),
+      result(3, 'b1'),
+      spent(4, 'r3', usage(230, 30), [{ type: 'tool_use', id: 's2', name: 'Skill', input: { skill: 'push-pr' } }]),
+      result(4, 's2'),
+      spent(6, 'r4', usage(260, 40)),
+      prompt(10, '次'),
+      spent(11, 'r5', usage(300, 1)),
+    ]);
+    const [commit, push] = entry.skillRuns;
+    // Skill を呼んだ応答の分は数え始める前（r1）。r2 と r3（次の Skill を呼んだ応答）までが commit
+    assert.deepEqual(
+      [commit.name, commit.human, commit.tokens, commit.output, commit.tools, commit.activeMs, commit.end],
+      ['commit', 0, 220 + 260, 50, 1, 3 * MIN, Date.parse(at(4))],
+    );
+    // push-pr は次の人の指示まで（r4 だけ）
+    assert.deepEqual([push.tokens, push.activeMs, push.end], [300, 2 * MIN, Date.parse(at(10))]);
+    // 本文: 入力の増え方 200 - 120 - 5 = 75 を、文字数 40 × 1.25 = 50 で抑える。r2〜r5 の 4 回載った
+    assert.deepEqual([commit.chars, commit.body, commit.stay], [40, 50, 4]);
+    assert.equal(entry.runAt, null);
+  });
+
+  it('自分で打ったスキルは本文の展開から数え、最初の応答では本文を文字数で見積もる', () => {
+    const entry = run([command(0, 'deliver'), body(0, 'あ'.repeat(30)), spent(1, 'r1', usage(500, 5))]);
+    const [deliver] = entry.skillRuns;
+    assert.deepEqual(
+      [deliver.name, deliver.human, deliver.tokens, deliver.body, deliver.stay],
+      ['deliver', 1, 505, 30, 1],
+    );
+    assert.equal(entry.runAt, 0);
+  });
+
+  it('圧縮で本文が外れ、invoked_skills で載せ直されたら戻る', () => {
+    const entry = run([
+      command(0, 'deliver'),
+      body(0, 'x'.repeat(10)),
+      spent(1, 'r1', usage(100, 1)),
+      { type: 'system', subtype: 'compact_boundary', timestamp: at(2) },
+      spent(3, 'r2', usage(50, 1)),
+      { type: 'attachment', attachment: { type: 'invoked_skills', skills: [{ name: 'deliver', content: 'x' }] } },
+      spent(4, 'r3', usage(60, 1)),
+      spent(5, 'r4', usage(70, 1)),
+    ]);
+    // r1・r3・r4 の 3 回（圧縮直後の r2 には載っていない）
+    assert.equal(entry.skillRuns[0].stay, 3);
+  });
+
+  it('サブエージェントの JSONL ではスキルのコストを数えない', () => {
+    const entry = run([prompt(0), call(1, 's', 'Skill', { skill: 'commit' }), body(1, 'b')], { sub: true });
+    assert.deepEqual([entry.skills.length, entry.skillRuns.length], [1, 0]);
+    assert.equal(entry.firstMs, BASE);
+  });
+});
+
 describe('getAnalytics', () => {
   it('日ごとにまとめ、追記分だけ足し、-p は分布に混ぜない', async () => {
     const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
@@ -234,6 +316,37 @@ describe('getAnalytics', () => {
     assert.deepEqual(await stretches(), [20 * MIN]);
     await appendFile(main, `${line.slice(20)}\n${JSON.stringify(prompt(30))}\n${JSON.stringify(reply(31))}\n`);
     assert.deepEqual(await stretches(), [25 * MIN, MIN]);
+  });
+
+  it('スキルの標本を呼んだ日に置き、始まった時刻を含むスキルにサブエージェントの分を足す', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'cb-analytics-'));
+    const dir = join(root, 'projects');
+    const subDir = join(dir, '-p', 'sess-1', 'subagents');
+    await mkdir(subDir, { recursive: true });
+    const spent = (min, id, content) =>
+      reply(min, { id, model: 'm', usage: { input_tokens: 10, output_tokens: 2 }, content });
+    await writeFile(
+      join(dir, '-p', 'sess-1.jsonl'),
+      jsonl([
+        prompt(0),
+        spent(1, 'r1', [{ type: 'tool_use', id: 's', name: 'Skill', input: { skill: 'review' } }]),
+        spent(2, 'r2', [{ type: 'tool_use', id: 'a', name: 'Agent', input: {} }]),
+        result(9, 'a'),
+        prompt(10, '次'),
+      ]),
+    );
+    await writeFile(join(subDir, 'agent-1.jsonl'), jsonl([prompt(3, 'タスク'), spent(4, 'x1'), spent(5, 'x2')]));
+    // スキルの外で始まったサブエージェントは足さない
+    await writeFile(join(subDir, 'agent-2.jsonl'), jsonl([prompt(11, 'タスク'), spent(12, 'y1')]));
+    const data = await getAnalytics({
+      dir,
+      cacheFile: join(root, 'c.json'),
+      activityCacheFile: join(root, 'a.json'),
+      now: BASE + 60 * MIN,
+    });
+    const session = data.sessions.find((s) => s.sessionId === 'sess-1');
+    // [名前, 人が打ったか, トークン, 出力, 連続稼働, サブエージェント数, ツール数, 滞留]
+    assert.deepEqual(session.days['2026-11-18'].skillCosts, [['review', 0, 12 + 24, 2 + 4, 8 * MIN, 1, 1, 0]]);
   });
 
   it('__proto__ や constructor という名前のスキルで prototype を書き換えない', async () => {
