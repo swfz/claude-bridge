@@ -8,6 +8,7 @@ import {
   INTERVENTIONS,
   LAUNCHES,
   PERIOD_PRESETS,
+  SKILL_WEIGHT_COLUMNS,
   RUN_LABELS,
   RUN_SHARE_TITLE,
   STRETCH_LABELS,
@@ -31,6 +32,7 @@ import {
   sessionRows,
   shiftPeriod,
   skillCostRows,
+  skillWeightRows,
   skillRows,
   sumBusyParts,
   summarizePeriod,
@@ -462,6 +464,80 @@ function SessionList({ rows, empty, onOpen }) {
   );
 }
 
+const SKILL_COST_FORMATS = {
+  runs: formatCount,
+  tokens: formatTokens,
+  tokensP90: formatTokens,
+  output: formatTokens,
+  activeMs: formatStretch,
+  activeP90: formatStretch,
+  agents: formatCount,
+  tools: formatCount,
+  resident: formatTokens,
+};
+
+const SKILL_COST_TITLE =
+  'スキルを呼んでから、次の人の指示か次のスキル呼び出しまでのコスト。1 つの指示で続けて呼んだスキルは重ねて数えないので、ほかのスキルを呼ぶだけのスキルは軽く見える。本体の JSONL で呼んだ分だけで、サブエージェントの中で呼んだ分は入らない。サブエージェントは始まった時刻を含むスキルに丸ごと足す。見出しを押すとその列の大きい順';
+
+// スキルの重さ。呼び出し 1 回ごとのコストの中央値・P90 をスキルごとに並べ、見出しで並べ替える
+function SkillWeightTable({ samples, empty }) {
+  const [sortKey, setSortKey] = useState('tokens');
+  const rows = useMemo(() => skillWeightRows(samples, sortKey), [samples, sortKey]);
+  const max = Math.max(0, ...rows.map((row) => row[sortKey]));
+  const sortLabel = SKILL_WEIGHT_COLUMNS.find((column) => column.key === sortKey)?.label;
+  return (
+    <section className="analytics-block">
+      <h3 title={SKILL_COST_TITLE}>
+        スキルの重さ
+        {rows.length > 0 && <span className="analytics-count"> {rows.length} 件</span>}
+      </h3>
+      <div className="analytics-note">
+        {rows.length > 0 ? `呼び出し ${formatCount(samples.length)} 回 · 1 回あたりの中央値 · 棒は${sortLabel}` : ''}
+      </div>
+      <div className="analytics-skill-costs" role="table" aria-label="スキルの重さ">
+        <div className="analytics-skill-cost head" role="row">
+          <span role="columnheader">スキル</span>
+          <span role="columnheader" aria-hidden="true" />
+          {SKILL_WEIGHT_COLUMNS.map((column) => (
+            <button
+              key={column.key}
+              type="button"
+              role="columnheader"
+              className={`analytics-skill-cost-sort${column.key === sortKey ? ' on' : ''}`}
+              title={column.title}
+              aria-sort={column.key === sortKey ? 'descending' : 'none'}
+              onClick={() => setSortKey(column.key)}
+            >
+              {column.label}
+            </button>
+          ))}
+        </div>
+        {rows.length === 0 && <div className="analytics-empty">{empty}</div>}
+        {rows.map((row) => (
+          <div
+            key={row.key}
+            className="analytics-skill-cost"
+            role="row"
+            title={`${row.label}\n自分で呼んだ ${row.human} 回・Claude が呼んだ ${row.runs - row.human} 回\nトークン 計 ${formatTokens(row.totalTokens)} · 滞留 計 ${formatTokens(row.totalResident)}`}
+          >
+            <span className="analytics-skill-cost-name" role="cell">
+              {row.label}
+            </span>
+            <span className="analytics-bar-track" role="cell">
+              <span className="analytics-bar-fill" style={{ width: `${barRatio(row[sortKey], max) * 100}%` }} />
+            </span>
+            {SKILL_WEIGHT_COLUMNS.map((column) => (
+              <span key={column.key} className="analytics-skill-cost-value" role="cell">
+                {SKILL_COST_FORMATS[column.key](row[column.key])}
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 // note は見出しの下の 1 行。中身が無いときも高さは確保する
 // 全件を並べ、溢れた分は枠の中でスクロールする（件数で下の要素を動かさない）。tall は項目の多いもの用で、件数も出す
 function BarList({ title, hint, items, format, empty, note, rows, tall = false }) {
@@ -598,6 +674,11 @@ export default function AnalyticsView({
     () => skillRows((shareMode ? summarizePeriod(visibleSessions, slice, period) : current)?.skills),
     [visibleSessions, slice, period, shareMode, current],
   );
+  // スキル名にはプロジェクトの名前が入ることがあるので、スキルの利用と同じく共有モードではセンシティブ指定の分を除く
+  const skillCosts = useMemo(
+    () => (shareMode ? summarizePeriod(visibleSessions, slice, period) : current)?.skillCosts ?? [],
+    [visibleSessions, slice, period, shareMode, current],
+  );
   // タイトル・プロジェクト名が出るので、共有モードではセンシティブ指定のセッションを除く
   const sessionList = useMemo(() => sessionRows(visibleSessions, { period, slice }), [visibleSessions, period, slice]);
   // サーバー名・ツール名にもプロジェクトの名前が入りうるので、スキルと同じく共有モードではセンシティブ指定の分を除く
@@ -720,6 +801,7 @@ export default function AnalyticsView({
       </div>
 
       <SkillCostTable data={skillCost} empty={emptyText('一覧に載ったスキル')} />
+      <SkillWeightTable samples={skillCosts} empty={emptyText('呼んだスキル')} />
 
       <SessionList
         rows={sessionList}

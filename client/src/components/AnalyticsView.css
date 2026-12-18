@@ -505,6 +505,74 @@ body.light-mode .analytics-heat-row[data-metric='approvals'] {
   padding: 8px 4px;
 }
 
+/* スキルの重さ。件数で下を動かさないよう枠の高さを固定して中をスクロールさせる */
+.analytics-skill-costs {
+  height: 300px;
+  overflow: auto;
+}
+
+.analytics-skill-cost {
+  display: grid;
+  /* 回数・トークン・P90・出力・連続稼働・P90・サブ・ツール・滞留（時間は「1時間12分」が入る幅） */
+  grid-template-columns: minmax(120px, 1fr) 96px 40px repeat(3, 56px) repeat(2, 72px) 40px 48px 56px;
+  gap: 8px;
+  align-items: center;
+  min-width: 880px;
+  height: 26px;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.analytics-skill-cost:not(.head):hover {
+  background: var(--bg-surface);
+}
+
+/* 見出しはスクロールしても上に残す */
+.analytics-skill-cost.head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-primary);
+  font-size: 11px;
+}
+
+.analytics-skill-cost-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.analytics-skill-cost .analytics-bar-fill {
+  background: var(--series-1);
+}
+
+.analytics-skill-cost-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.analytics-skill-cost-sort {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+.analytics-skill-cost-sort:hover,
+.analytics-skill-cost-sort.on {
+  color: var(--text-primary);
+}
+
+.analytics-skill-cost-sort.on::after {
+  content: ' ▾';
+}
+
 /* スキルのコスパ。件数で下を動かさないよう高さを固定し、見出しの行を残して中をスクロールさせる */
 .skill-cost-table {
   display: flex;

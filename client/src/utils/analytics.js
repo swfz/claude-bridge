@@ -179,6 +179,7 @@ export function summarizePeriod(sessions, slice, period) {
     approvalList: [],
     skills: {},
     mcp: {},
+    skillCosts: [],
     skillListing: {},
     skillExec: {},
     skillSessions: {},
@@ -213,6 +214,7 @@ export function summarizePeriod(sessions, slice, period) {
         counts[1] += claude;
       }
       for (const [name, count] of Object.entries(day.mcp || {})) total.mcp[name] = (total.mcp[name] || 0) + count;
+      total.skillCosts.push(...(day.skillCosts || []));
       for (const [model, tokens] of Object.entries(day.models)) {
         total.models[model] = (total.models[model] || 0) + tokens;
         if (!model.endsWith('|advisor')) total.tokens += tokens;
@@ -352,6 +354,61 @@ export function skillRows(skills) {
       title: `${name}\n自分で呼んだ ${human} 回・Claude が呼んだ ${claude} 回`,
     }))
     .sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
+}
+
+// スキルの重さの表の列。key は skillWeightRows() の行の値。中央値は percentile(0.5)（median() と違い標本の値そのもの）
+export const SKILL_WEIGHT_COLUMNS = [
+  { key: 'runs', label: '回数', title: '期間内に呼んだ回数' },
+  {
+    key: 'tokens',
+    label: 'トークン',
+    title:
+      '呼んでから次の人の指示か次のスキル呼び出しまでの、本体とサブエージェントのトークン（入力・キャッシュ・出力の合計）の中央値',
+  },
+  { key: 'tokensP90', label: 'P90', title: 'トークンの 90 パーセンタイル（10 回に 1 回はこれ以上かかる）' },
+  {
+    key: 'output',
+    label: '出力',
+    title: 'そのうち出力トークンの中央値。入力は会話が長いほど増えるので、スキル自体の仕事量はこちらで比べる',
+  },
+  { key: 'activeMs', label: '連続稼働', title: '呼んでからの連続稼働（「1 指示の連続稼働」と同じ数え方）の中央値' },
+  { key: 'activeP90', label: 'P90', title: '連続稼働の 90 パーセンタイル' },
+  { key: 'agents', label: 'サブ', title: '呼んでいる間に始まったサブエージェントの数の中央値' },
+  { key: 'tools', label: 'ツール', title: '呼んでいる間のツール呼び出し数（本体のみ）の中央値' },
+  {
+    key: 'resident',
+    label: '滞留',
+    title:
+      '本文がコンテキストに載ったまま送られた分（本文のトークン × 以降のリクエスト数。圧縮で外れ、載せ直されたら戻る）の 1 回あたりの中央値',
+  },
+];
+
+// スキルごとの呼び出し後のコスト。標本は [名前, 人が打ったか, トークン, 出力, 連続稼働 ms, サブエージェント数, ツール数, 滞留]
+export function skillWeightRows(samples, sortKey = 'tokens') {
+  const groups = new Map();
+  for (const sample of samples || []) {
+    const list = groups.get(sample[0]) || [];
+    list.push(sample);
+    groups.set(sample[0], list);
+  }
+  const pick = (list, i) => list.map((sample) => sample[i]);
+  const rows = [...groups].map(([name, list]) => ({
+    key: name,
+    label: name,
+    runs: list.length,
+    human: list.filter((sample) => sample[1]).length,
+    tokens: percentile(pick(list, 2), 0.5),
+    tokensP90: percentile(pick(list, 2), 0.9),
+    output: percentile(pick(list, 3), 0.5),
+    activeMs: percentile(pick(list, 4), 0.5),
+    activeP90: percentile(pick(list, 4), 0.9),
+    agents: percentile(pick(list, 5), 0.5),
+    tools: percentile(pick(list, 6), 0.5),
+    resident: percentile(pick(list, 7), 0.5),
+    totalTokens: pick(list, 2).reduce((sum, value) => sum + value, 0),
+    totalResident: pick(list, 7).reduce((sum, value) => sum + value, 0),
+  }));
+  return rows.sort((a, b) => b[sortKey] - a[sortKey] || b.runs - a.runs || a.key.localeCompare(b.key));
 }
 
 // MCP のツール名（mcp__<サーバー>__<ツール>）をサーバーとツールに分ける。サーバー名に _ が入るので最後の __ で切る
