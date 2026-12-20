@@ -61,7 +61,15 @@ function sanitizeLocation(e) {
     tmuxSession: TMUX_SESSION_RE.test(e.tmuxSession || '') ? e.tmuxSession : null,
     windowName: str(e.windowName, 64),
     windowIndex: Number.isInteger(e.windowIndex) && e.windowIndex >= 0 ? e.windowIndex : null,
+    ...claudeNameOf(e),
   };
+}
+
+// Claude 側の生の名前（ステータスファイルの name。子セッションなら `<親8>/<タイトル>`）。
+// 復元で同じ window の親を 1 本目に起こすのに使う（pane-restore.js）。持っているときだけ書く
+function claudeNameOf(e) {
+  const name = str(e?.claudeName, 300);
+  return name ? { claudeName: name } : {};
 }
 
 function sanitizePane(e) {
@@ -162,6 +170,7 @@ function paneToSnapshot(p) {
     cwd: p.cwd,
     ...parseTarget(p.target),
     windowName: p.windowName,
+    claudeName: p.claudeName,
   });
 }
 
@@ -242,7 +251,7 @@ export function planRestore({ tabs = [], panes = [], pending = [] }, livePanes =
     return candidates.get(sid);
   };
   const merge = (target, src) => {
-    for (const k of ['name', 'cwd', 'projectDir', 'tmuxSession', 'windowName', 'windowIndex']) {
+    for (const k of ['name', 'cwd', 'projectDir', 'tmuxSession', 'windowName', 'windowIndex', 'claudeName']) {
       if (target[k] == null && src[k] != null) target[k] = src[k];
     }
   };

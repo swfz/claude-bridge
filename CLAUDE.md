@@ -64,7 +64,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
   - server: `index.js` `session.js` `tmux-session.js` `vim-mode.js` `jsonl-watcher.js` `jsonl-utils.js` `jsonl-incremental.js` `claude-sessions.js` `claude-session-meta.js` `session-summary.js` `new-session.js` `resume-cwd.js` `storage.js` `running-sessions.js`
   - client: `NewSessionDialog` `utils/recentDirs.js`
 - **[docs/session-lifecycle.md](docs/session-lifecycle.md)** -- 再起動後の復元、`/branch`・`/clear` への追従、サイドバーの Fork（親子関係を持たせた新規セッション）、閲覧タブ → tmux タブの置き換え
-  - server: `open-tabs.js` `fork-parent.js` `tab-replace.js` `child-name.js` `child-session.js`
+  - server: `open-tabs.js` `fork-parent.js` `tab-replace.js` `child-name.js` `child-session.js` `pane-restore.js`
   - client: `RestorableBanner` `utils/sessionSwitch.js` `utils/tabReplace.js`
 - **[docs/tui-prompts.md](docs/tui-prompts.md)** -- 画面テキストを読む機能: 選択肢プロンプト、`/btw` の回答、形式のずれの検知
   - server: `choice-prompt.js` `choice-keys.js` `btw-overlay.js` `format-drift.js`

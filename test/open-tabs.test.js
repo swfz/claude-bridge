@@ -900,3 +900,41 @@ describe('/branch で開き直した分岐元の閲覧タブ', () => {
     assert.equal('forkedFromSessionId' in plan.readonly[0], false);
   });
 });
+
+describe('open-tabs: Claude 側の生の名前（claudeName）', () => {
+  it('スナップショットに残し、再開待ちへ引き継ぐ（同じ window の親を 1 本目に戻すため）', () => {
+    const snap = updatePaneSnapshot([], [{ ...livePane(SID_B), claudeName: 'aaaaaaaa/子' }], { tmuxAlive: true });
+    assert.equal(snap[0].claudeName, 'aaaaaaaa/子');
+    const { pending } = planRestore({ panes: snap }, [], []);
+    assert.equal(pending[0].claudeName, 'aaaaaaaa/子');
+    // ファイルを経由しても残る
+    const loaded = sanitizeOpenTabs(JSON.parse(JSON.stringify({ panes: snap, pending })));
+    assert.equal(loaded.panes[0].claudeName, 'aaaaaaaa/子');
+    assert.equal(loaded.pending[0].claudeName, 'aaaaaaaa/子');
+  });
+
+  it('名前が無い・文字列でない・長すぎるときは書かない', () => {
+    const snap = updatePaneSnapshot(
+      [],
+      [
+        livePane(SID_A),
+        { ...livePane(SID_B, { paneId: '%2' }), claudeName: 42 },
+        { ...livePane(SID_C, { paneId: '%3' }), claudeName: 'x'.repeat(301) },
+      ],
+      { tmuxAlive: true },
+    );
+    assert.ok(snap.every((p) => !('claudeName' in p)));
+  });
+
+  it('一括再開で起こしたペインにも名前を残す', () => {
+    const snap = upsertPaneSnapshot([], {
+      paneId: '%5',
+      target: 'main:3.1',
+      windowName: 'w',
+      claudeSessionId: SID_B,
+      claudeName: 'aaaaaaaa/子',
+      cwd: '/x',
+    });
+    assert.equal(snap[0].claudeName, 'aaaaaaaa/子');
+  });
+});

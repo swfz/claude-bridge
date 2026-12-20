@@ -142,6 +142,7 @@ describe('enrichPanesWithSessionMeta', () => {
       claudePid: 200,
       claudeSessionId: 'sid-1',
       sessionName: '規模感',
+      claudeName: '規模感',
       status: 'waiting',
       waitingFor: 'input needed',
       slug: null,

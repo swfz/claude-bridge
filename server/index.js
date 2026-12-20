@@ -20,6 +20,7 @@ import { JsonlWatcher, nextWatchedSessionId } from './jsonl-watcher.js';
 import { createForkParentCache, createForkParentOpener } from './fork-parent.js';
 import { resolveChildParents, seedJsonlClaudeName } from './child-name.js';
 import { createChildSessionSpawner } from './child-session.js';
+import { createPendingResumer } from './pane-restore.js';
 import { applyReadonlyReplacements, createReplacementLog, planReadonlyReplacements } from './tab-replace.js';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
 import { nextTabName } from './tab-title.js';
@@ -46,6 +47,7 @@ import {
   setTmuxDriftHandler,
   launchInTmuxWindow,
   splitPaneAndLaunch,
+  resumeInSplitPane,
   TmuxSessionManager,
 } from './tmux-session.js';
 import { enrichPanesWithSessionMeta, readStatusByPid } from './claude-session-meta.js';
@@ -936,14 +938,76 @@ async function restoreOpenTabs() {
   }
 }
 
-// 再開待ちを 1 件ずつ tmux で起こす（resumeInTmuxWindow は 1 件で最大 20 秒・window 作成を伴うので直列）。
-// 元の tmux セッション名・window 名で作り直し、ブリッジのタブだったものはタブも同じ ID で開き直す
+// 再開待ちを tmux で起こす本体（pane-restore.js）。落ちる前に同じ window にいたペインは同じ window に分割で戻す。
+// 「元の window → 戻した後のペイン」の対応表をこのインスタンスが持つ（ブリッジの再起動で消える）
+const pendingResumer = createPendingResumer({
+  resolveCwd: async (entry) => {
+    if (!entry.cwd) return { cwd: entry.cwd };
+    const resolved = await resolveResumeCwd({
+      cwd: entry.cwd,
+      claudeSessionId: entry.claudeSessionId,
+      projectDir: entry.projectDir,
+    });
+    return { cwd: resolved.cwd, notice: resolved.relocated ? relocatedNotice(resolved) : null };
+  },
+  resumeWindow: ({ entry, cwd, onWindowCreated }) =>
+    resumeInTmuxWindow({
+      claudeSessionId: entry.claudeSessionId,
+      cwd,
+      tmuxSession: entry.tmuxSession,
+      windowName: entry.windowName,
+      onWindowCreated,
+    }),
+  resumeSplit: ({ entry, cwd, parentPaneId, onPaneCreated }) =>
+    resumeInSplitPane({ claudeSessionId: entry.claudeSessionId, parentPaneId, cwd, onPaneCreated }),
+  // スナップショットに名前が無い（名前の保存より前の記録）ときは JSONL の custom-title を見る
+  readRawName: async (entry) => {
+    if (!entry.projectDir) return null;
+    const titles = await readSessionTitle(
+      join(CLAUDE_PROJECTS_DIR, entry.projectDir, `${entry.claudeSessionId}.jsonl`),
+    );
+    return titles?.rawCustomTitle || null;
+  },
+  openTab: (entry, pane, cwd) => {
+    // tmux だけで開いていたものはタブにしない（window を作り直すだけ）
+    if (!entry.tab) return null;
+    const tab = openTmuxTab({
+      id: entry.tab.id,
+      paneId: pane.paneId,
+      name: entry.tab.name || pane.windowName,
+      userNamed: entry.tab.userNamed,
+      cwd,
+      target: pane.target,
+      claudePid: null,
+      claudeSessionId: entry.claudeSessionId,
+      status: 'starting',
+    }).session;
+    broadcastSessionList();
+    return tab;
+  },
+  onResumed: (entry, pane, cwd) => {
+    pendingTabs = pendingTabs.filter((t) => t.claudeSessionId !== entry.claudeSessionId);
+    paneSnapshot = upsertPaneSnapshot(paneSnapshot, {
+      ...pane,
+      claudeSessionId: entry.claudeSessionId,
+      claudeName: entry.claudeName,
+      cwd,
+    });
+    broadcastRestorableTabs();
+  },
+  onChange: () => broadcastSessionList(),
+});
+
+// 再開待ちを 1 件ずつ tmux で起こす（window 作成・起動確認で 1 件最大 20 秒かかるので直列）。
+// 元の tmux セッション名・window 名で作り直し、同じ window にいたものは分割で戻す（pane-restore.js）。
+// ブリッジのタブだったものはタブも同じ ID で開き直す
 async function resumePendingTabs(ids) {
   if (resumingPending) return;
   resumingPending = true;
   broadcastRestorableTabs();
   const errors = [];
   const notices = [];
+  const fallbacks = [];
   try {
     const want = new Set(ids);
     const targets = pendingTabs.filter((t) => want.size === 0 || want.has(t.claudeSessionId));
@@ -972,57 +1036,10 @@ async function resumePendingTabs(ids) {
     broadcastSessionList();
     broadcastRestorableTabs();
 
-    for (const entry of split.resume) {
-      let tabSession = null;
-      try {
-        let cwd = entry.cwd;
-        if (cwd) {
-          const resolvedCwd = await resolveResumeCwd({
-            cwd,
-            claudeSessionId: entry.claudeSessionId,
-            projectDir: entry.projectDir,
-          });
-          cwd = resolvedCwd.cwd;
-          if (resolvedCwd.relocated) notices.push(relocatedNotice(resolvedCwd));
-        }
-        const resumedPane = await resumeInTmuxWindow({
-          claudeSessionId: entry.claudeSessionId,
-          cwd,
-          tmuxSession: entry.tmuxSession,
-          windowName: entry.windowName,
-          onWindowCreated: (pane) => {
-            // tmux だけで開いていたものはタブにしない（window を作り直すだけ）
-            if (!entry.tab) return;
-            tabSession = openTmuxTab({
-              id: entry.tab.id,
-              paneId: pane.paneId,
-              name: entry.tab.name || pane.windowName,
-              userNamed: entry.tab.userNamed,
-              cwd,
-              target: pane.target,
-              claudePid: null,
-              claudeSessionId: entry.claudeSessionId,
-              status: 'starting',
-            }).session;
-            broadcastSessionList();
-          },
-        });
-        pendingTabs = pendingTabs.filter((t) => t.claudeSessionId !== entry.claudeSessionId);
-        paneSnapshot = upsertPaneSnapshot(paneSnapshot, {
-          ...resumedPane,
-          claudeSessionId: entry.claudeSessionId,
-          cwd,
-        });
-        broadcastRestorableTabs();
-      } catch (e) {
-        console.error(`resume pending session failed (${entry.claudeSessionId}):`, e.message);
-        errors.push(`${entry.tab?.name || entry.windowName || entry.claudeSessionId.slice(0, 8)}: ${e.message}`);
-        if (tabSession && tabSession.claudePid == null) {
-          tabSession.status = 'failed';
-          broadcastSessionList();
-        }
-      }
-    }
+    const result = await pendingResumer.resume(split.resume, { livePanes: panes });
+    errors.push(...result.errors);
+    notices.push(...result.notices);
+    fallbacks.push(...result.fallbacks);
   } catch (e) {
     console.error('resume pending sessions failed:', e.message);
     errors.push(e.message);
@@ -1030,9 +1047,12 @@ async function resumePendingTabs(ids) {
     resumingPending = false;
     broadcastRestorableTabs();
     if (notices.length) broadcast({ type: 'home_notice', message: notices.join(' / ') });
-    if (errors.length) {
-      broadcast({ type: 'home_error', message: `tmux で再開できなかったセッションがあります: ${errors.join(' / ')}` });
+    const parts = [];
+    if (errors.length) parts.push(`tmux で再開できなかったセッションがあります: ${errors.join(' / ')}`);
+    if (fallbacks.length) {
+      parts.push(`同じ window に分割で戻せず、新しい window で再開したセッションがあります: ${fallbacks.join(' / ')}`);
     }
+    if (parts.length) broadcast({ type: 'home_error', message: parts.join(' / ') });
   }
 }
 
