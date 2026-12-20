@@ -12,6 +12,7 @@ import { approvalKindOf, askKindOf } from './approvals.js';
 import { EDIT_TOOLS, RESEARCH_TOOLS, collectJsonlFiles, getSessionActiveMs, localDateKey } from './activity-heatmap.js';
 import { parseCommitSubjects, turnPrompt } from './session-turns.js';
 import { snippetText, userPrompt } from './session-summary.js';
+import { displaySessionName } from './child-name.js';
 import { addSkillCost, emptySkillContext, trackSkillContext } from './skill-cost.js';
 import { DATA_DIR } from './storage.js';
 
@@ -393,7 +394,7 @@ export function accumulateRecord(record, entry, { sub = false, listings = {} } =
   if (!entry.cwd && record.cwd) entry.cwd = record.cwd;
   // タイトルの行には timestamp が無い。何度か書かれるので最後のものを使う
   if (record.type === 'custom-title') {
-    if (typeof record.customTitle === 'string') entry.titles.custom = titleText(record.customTitle);
+    if (typeof record.customTitle === 'string') entry.titles.custom = titleText(displaySessionName(record.customTitle));
     return;
   }
   if (record.type === 'ai-title') {

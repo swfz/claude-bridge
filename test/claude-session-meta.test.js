@@ -148,6 +148,13 @@ describe('enrichPanesWithSessionMeta', () => {
     });
   });
 
+  it('子セッションの名前は sessionName を子タイトルだけにする', async () => {
+    writeMeta(200, { sessionId: 'sid-1', name: 'abcdef12/子のタイトル', status: 'idle', cwd: '/x' });
+    psResult.stdout = ['  100     1', '  200   100', ''].join('\n');
+    const [p] = await enrichPanesWithSessionMeta([pane(100)]);
+    assert.equal(p.sessionName, '子のタイトル');
+  });
+
   it('claude が見つからないペインは null で埋める', async () => {
     writeMeta(999, { sessionId: 'other', name: 'x' });
     psResult.stdout = '200 100\n';
@@ -322,12 +329,19 @@ describe('readStatusByPid', () => {
   it('pid が無ければファイルを読まずに null を返す', async () => {
     writeFileSync(join(dirs.sessions, 'null.json'), JSON.stringify({ status: 'busy' }));
     writeFileSync(join(dirs.sessions, 'undefined.json'), JSON.stringify({ status: 'busy' }));
-    assert.deepEqual(await readStatusByPid(null), { status: null, waitingFor: null, version: null, sessionId: null });
+    assert.deepEqual(await readStatusByPid(null), {
+      status: null,
+      waitingFor: null,
+      version: null,
+      sessionId: null,
+      name: null,
+    });
     assert.deepEqual(await readStatusByPid(undefined), {
       status: null,
       waitingFor: null,
       version: null,
       sessionId: null,
+      name: null,
     });
   });
 
@@ -338,7 +352,17 @@ describe('readStatusByPid', () => {
       waitingFor: 'permission prompt',
       version: '2.1.340',
       sessionId: null,
+      name: null,
     });
+  });
+
+  it('name（`-n` / `/rename` の名前）は剥がさずに読む。文字列でない・空なら null', async () => {
+    writeMeta(42, { status: 'idle', name: 'abcdef12/子のタイトル' });
+    assert.equal((await readStatusByPid(42)).name, 'abcdef12/子のタイトル');
+    writeMeta(42, { status: 'idle', name: '' });
+    assert.equal((await readStatusByPid(42)).name, null);
+    writeMeta(42, { status: 'idle', name: 3 });
+    assert.equal((await readStatusByPid(42)).name, null);
   });
 
   it('sessionId を読む（/branch・/clear で書き換わる今の会話の ID）。形が合わなければ null', async () => {
@@ -352,12 +376,30 @@ describe('readStatusByPid', () => {
 
   it('無い項目・文字列でない version は null にする', async () => {
     writeMeta(42, { version: 2 });
-    assert.deepEqual(await readStatusByPid(42), { status: null, waitingFor: null, version: null, sessionId: null });
+    assert.deepEqual(await readStatusByPid(42), {
+      status: null,
+      waitingFor: null,
+      version: null,
+      sessionId: null,
+      name: null,
+    });
   });
 
   it('ファイルが無い・壊れていれば null', async () => {
     writeFileSync(join(dirs.sessions, '43.json'), '{broken');
-    assert.deepEqual(await readStatusByPid(41), { status: null, waitingFor: null, version: null, sessionId: null });
-    assert.deepEqual(await readStatusByPid(43), { status: null, waitingFor: null, version: null, sessionId: null });
+    assert.deepEqual(await readStatusByPid(41), {
+      status: null,
+      waitingFor: null,
+      version: null,
+      sessionId: null,
+      name: null,
+    });
+    assert.deepEqual(await readStatusByPid(43), {
+      status: null,
+      waitingFor: null,
+      version: null,
+      sessionId: null,
+      name: null,
+    });
   });
 });

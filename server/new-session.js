@@ -99,11 +99,17 @@ export async function waitForSessionCwd(pid, { timeoutMs = 30000, intervalMs = 5
   return null;
 }
 
-// tmux 起動では pid がすぐ分からないので、sessionId でステータスファイルを探して worktree の cwd を待つ
+// tmux 起動では pid がすぐ分からないので、sessionId でステータスファイルを探して worktree の cwd を待つ。
+// worktreeName を渡すとその名前の worktree（末尾が `/.claude/worktrees/<name>`）だけを待つ
+// （子セッションは親が worktree の中にいることが多く、起動直後の cwd も `/.claude/worktrees/` を含むため）
 export async function waitForSessionCwdById(
   sessionId,
-  { timeoutMs = 30000, intervalMs = 500, dir = SESSIONS_DIR } = {},
+  { timeoutMs = 30000, intervalMs = 500, dir = SESSIONS_DIR, worktreeName } = {},
 ) {
+  const isWorktreeCwd = (cwd) =>
+    worktreeName
+      ? cwd.replace(/\/+$/, '').endsWith(`/.claude/worktrees/${worktreeName}`)
+      : cwd.includes('/.claude/worktrees/');
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     let files = [];
@@ -115,7 +121,7 @@ export async function waitForSessionCwdById(
     for (const f of files) {
       try {
         const o = JSON.parse(await readFile(join(dir, f), 'utf8'));
-        if (o.sessionId === sessionId && typeof o.cwd === 'string' && o.cwd.includes('/.claude/worktrees/')) {
+        if (o.sessionId === sessionId && typeof o.cwd === 'string' && isWorktreeCwd(o.cwd)) {
           return o.cwd;
         }
       } catch {

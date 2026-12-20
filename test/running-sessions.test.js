@@ -79,6 +79,11 @@ describe('normalizeRunningSession', () => {
     });
   });
 
+  it('子セッションの名前（`<親8>/<子タイトル>`）は表示用に子タイトルだけにする', () => {
+    assert.equal(normalizeRunningSession({ ...meta, name: 'abcdef12/子のタイトル' }).name, '子のタイトル');
+    assert.equal(normalizeRunningSession({ ...meta, name: '' }).name, null);
+  });
+
   it('keeps waitingFor so the home view can tell a session is waiting for an answer', () => {
     assert.equal(normalizeRunningSession({ ...meta, waitingFor: 'permission prompt' }).waitingFor, 'permission prompt');
   });

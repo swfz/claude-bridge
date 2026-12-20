@@ -4,6 +4,7 @@ import { readFile, readdir } from 'fs/promises';
 import { join } from 'path';
 import { homedir } from 'os';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
+import { displaySessionName } from './child-name.js';
 
 const execAsync = promisify(exec);
 
@@ -103,7 +104,8 @@ export async function enrichPanesWithSessionMeta(panes) {
         ...p,
         claudePid,
         claudeSessionId: meta?.sessionId ?? null,
-        sessionName: meta?.name ?? null,
+        // 表示用（子セッションの `<親8>/` は剥がす。child-name.js）
+        sessionName: meta?.name ? displaySessionName(meta.name) : null,
         status: meta?.status ?? null,
         waitingFor: meta?.waitingFor ?? null,
         slug,
@@ -120,7 +122,7 @@ export async function enrichPanesWithSessionMeta(panes) {
 // 切り替えるので、監視中の JSONL との食い違いで付け替えを検知する（index.js の statusInterval）。
 // ファイル名に使うので `/^[\w-]+$/` に合わないものは null
 const STATUS_SESSION_ID_RE = /^[\w-]+$/;
-const EMPTY_STATUS = Object.freeze({ status: null, waitingFor: null, version: null, sessionId: null });
+const EMPTY_STATUS = Object.freeze({ status: null, waitingFor: null, version: null, sessionId: null, name: null });
 
 export async function readStatusByPid(claudePid) {
   if (claudePid == null) return { ...EMPTY_STATUS };
@@ -131,6 +133,8 @@ export async function readStatusByPid(claudePid) {
       waitingFor: o.waitingFor ?? null,
       version: typeof o.version === 'string' ? o.version : null,
       sessionId: typeof o.sessionId === 'string' && STATUS_SESSION_ID_RE.test(o.sessionId) ? o.sessionId : null,
+      // Claude 側の生の名前（`-n` / `/rename`）。表示には displaySessionName() を通してから使う
+      name: typeof o.name === 'string' && o.name ? o.name : null,
     };
   } catch {
     return { ...EMPTY_STATUS };

@@ -18,6 +18,7 @@ import {
   carryMark,
   FORK_INHERITED_KEY,
   loadForkInherited,
+  pendingChildInheritances,
   pendingForkInheritances,
   saveForkInherited,
 } from '../client/src/utils/sessionSwitch.js';
@@ -71,6 +72,42 @@ describe('nestForkedTabs', () => {
     const list = [tab('a', A, B), tab('b', B, A), tab('s', C, C)];
     const { sessions } = nestForkedTabs(list);
     assert.deepEqual(ids(sessions).sort(), ['a', 'b', 's']);
+  });
+});
+
+describe('サイドバーの Fork の子（childOfSessionId）', () => {
+  const child = (id, claudeSessionId, childOfSessionId) => ({ ...tab(id, claudeSessionId), childOfSessionId });
+
+  it('名前の規則で親を示した子も親の直下に入れ子にする', () => {
+    const list = [tab('a', A), tab('x', D), child('b', B, A)];
+    const { sessions, depth } = nestForkedTabs(list);
+    assert.deepEqual(ids(sessions), ['a', 'b', 'x']);
+    assert.equal(depth.get('b'), 1);
+  });
+
+  it('/branch の子と Fork の子が混ざっても同じ親の下に並ぶ', () => {
+    const list = [child('c', C, A), tab('a', A), tab('b', B, A)];
+    const { sessions, depth } = nestForkedTabs(list);
+    assert.deepEqual(ids(sessions), ['a', 'c', 'b']);
+    assert.deepEqual([depth.get('b'), depth.get('c')], [1, 1]);
+  });
+
+  it('子の Star・センシティブは引き継がず（pendingForkInheritances に出ない）、グループの割り当てだけ引き継ぐ', () => {
+    const sessions = [tab('a', A), child('b', B, A)];
+    // Star・センシティブの引き継ぎは forkedFromSessionId だけを見る
+    assert.deepEqual(pendingForkInheritances(sessions, new Set()), []);
+    const pairs = pendingChildInheritances(sessions, new Set());
+    assert.deepEqual(pairs, [{ from: A, to: B }]);
+    const state = { ...empty, groups: [{ id: 'm', name: 'M' }], assign: { [A]: 'g:m' } };
+    const next = pairs.reduce((st, { from, to }) => carryGroupAssign(st, from, to), state);
+    assert.deepEqual(next.assign, { [A]: 'g:m', [B]: 'g:m' });
+    // 割り当てを引き継いだので、親が手動グループにいても子は同じグループで入れ子になる
+    const groups = buildTabGroups(sessions, next);
+    const manual = groups.find((g) => g.key === 'g:m');
+    assert.deepEqual(ids(manual.sessions), ['a', 'b']);
+    assert.equal(forkDepthOf(manual, manual.sessions[1]), 1);
+    // 引き継ぎ済みなら返さない
+    assert.deepEqual(pendingChildInheritances(sessions, new Set([B])), []);
   });
 });
 

@@ -459,6 +459,38 @@ export async function launchInTmuxWindow({
   return pane;
 }
 
+// 親のペインを割って新しいペインを作り、シェルが整ったら command（シェルに打つ 1 行。引数のエスケープは呼び出し側の責任）を
+// 流す（サイドバーの Fork ＝ child-session.js）。window は作らない。同じペインを割り続けると幅が半分ずつになって
+// 数回で 3 桁幅になるので、割るたびに親の window を tiled に並べ直す。
+// launchInTmuxWindow と同じくシェル経由で起こす（rc の mise/nvm を通す）ので、ペインができた時点で onPaneCreated を呼ぶ
+export async function splitPaneAndLaunch({ parentPaneId, cwd, command: shellCommand, onPaneCreated }) {
+  validatePaneId(parentPaneId);
+  const cwdArg = cwd ? ` -c ${escapeForShell(cwd)}` : '';
+  const format = "-P -F '#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}'";
+  let stdout;
+  try {
+    ({ stdout } = await execAsync(`tmux split-window -d -t ${parentPaneId}${cwdArg} ${format}`));
+  } catch (e) {
+    if (/tmux: (not found|command not found)/.test(e.message)) {
+      throw new Error('tmux コマンドが見つかりません', { cause: e });
+    }
+    throw new Error(`tmux のペインを割れませんでした: ${e.message}`, { cause: e });
+  }
+  const [paneId, target] = stdout.trim().split('\t');
+  validatePaneId(paneId);
+  try {
+    // -t にペインを渡すとそのペインの window が対象になる
+    await execAsync(`tmux select-layout -t ${parentPaneId} tiled`);
+  } catch (e) {
+    // 並べ直せなくても起動は続ける（狭いだけ）
+    console.error(`tmux select-layout に失敗しました: ${e.message}`);
+  }
+  const pane = { paneId, target: target || paneId };
+  onPaneCreated?.(pane);
+  await sendCommandWhenShellReady(paneId, shellCommand);
+  return pane;
+}
+
 const CLAUDE_SESSION_ID_RE = /^[\w-]+$/;
 
 // ブラウザから「claude を終了してペインを閉じる」。paneId（%N）は tmux サーバーを
@@ -689,9 +721,14 @@ export class TmuxSessionManager {
 
     for (const s of this.sessions.values()) {
       if (s.claudePid == null) continue;
-      const { status, waitingFor, version, sessionId } = await readStatus(s.claudePid);
+      const { status, waitingFor, version, sessionId, name } = await readStatus(s.claudePid);
       // 今そのプロセスが書いている会話の ID（/branch・/clear で変わる）。読めなかった回は前の値を保つ
       if (sessionId) s.statusSessionId = sessionId;
+      // Claude 側の生の名前（`-n` / `/rename`）。子セッションの親の解決に使う（child-session.js）
+      if (name && name !== s.claudeName) {
+        s.claudeName = name;
+        changed = true;
+      }
       // 形式のずれの判定用に、ステータスファイルの生の値を持つ（status はブリッジが 'starting' 等を入れる）
       s.rawStatus = { status, waitingFor };
       // バージョンは表示に使わないので changed には数えない（形式のずれの記録用）

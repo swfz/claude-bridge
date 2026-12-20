@@ -10,6 +10,7 @@ import {
   extractTextContent,
 } from './jsonl-utils.js';
 import { readSessionArtifacts, readSessionTitles } from './session-artifacts.js';
+import { displaySessionName } from './child-name.js';
 
 // カードに出す「どんなセッションか」の情報を JSONL から取り出す。
 // 全文は読まず、先頭数十行（タイトル・冒頭の依頼）と末尾数十KB（直近のやりとり）だけ見る。
@@ -314,14 +315,21 @@ export async function readSessionSummary(filePath) {
 // タイトルの優先度: `/rename` → ai-title → 先頭の指示（headTitle）。
 // ai-title は最初の指示から作られて以後変わらないので、人が `/rename` で付け直した名前を優先する。
 // ai-title は先頭 40 行の境目に書かれることが多いので、head ではなく全文の差分走査で拾ったものを使う
+// `/rename`（`-n`）の名前は表示用に子セッションの `<親8>/` を剥がしてから切る（child-name.js）。
+// ai-title と先頭の指示には当てない（人の発言が偶然規則に合うと化けるため）
 function titleOf({ customTitle, aiTitle }, headTitle) {
-  return snippetText(customTitle).slice(0, TITLE_MAX) || snippetText(aiTitle).slice(0, TITLE_MAX) || headTitle;
+  return customTitleText(customTitle) || snippetText(aiTitle).slice(0, TITLE_MAX) || headTitle;
+}
+
+function customTitleText(customTitle) {
+  return snippetText(displaySessionName(customTitle || '')).slice(0, TITLE_MAX);
 }
 
 // filePath -> { mtimeMs, size, value }。タブ名の定期更新用（サマリより軽く、末尾は読まない）
 const titleCache = new Map();
 
-// タブ名に使うタイトル。`customTitle` は `/rename` で付けた名前（無ければ ''）。
+// タブ名に使うタイトル。`customTitle` は `/rename` で付けた名前（無ければ ''。子セッションの `<親8>/` は剥がす）、
+// `rawCustomTitle` は剥がす前の名前（閲覧タブの親の解決に使う）。
 // 読めなければ null（タブ名を変えない）
 export async function readSessionTitle(filePath) {
   let fileStat;
@@ -338,7 +346,8 @@ export async function readSessionTitle(filePath) {
   ]);
   const value = {
     title: titleOf(titles, summarizeHead(headLines).title),
-    customTitle: snippetText(titles.customTitle).slice(0, TITLE_MAX),
+    customTitle: customTitleText(titles.customTitle),
+    rawCustomTitle: titles.customTitle || '',
   };
   if (titleCache.size >= CACHE_MAX) titleCache.clear();
   titleCache.set(filePath, { mtimeMs: fileStat.mtimeMs, size: fileStat.size, value });
