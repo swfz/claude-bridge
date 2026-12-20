@@ -491,6 +491,15 @@ export async function splitPaneAndLaunch({ parentPaneId, cwd, command: shellComm
   return pane;
 }
 
+// 再起動後の復元で、同じ window に戻すペインを割って `claude --resume <id>` を起こす（pane-restore.js）。
+// 割れなかったとき（no space for new pane 等）はペインを作る前に投げるので、呼び出し側は新しい window に倒せる
+export async function resumeInSplitPane({ claudeSessionId, parentPaneId, cwd, onPaneCreated }) {
+  if (!/^[\w-]+$/.test(claudeSessionId || '')) {
+    throw new Error(`Invalid claudeSessionId: ${claudeSessionId}`);
+  }
+  return splitPaneAndLaunch({ parentPaneId, cwd, command: `claude --resume ${claudeSessionId}`, onPaneCreated });
+}
+
 const CLAUDE_SESSION_ID_RE = /^[\w-]+$/;
 
 // ブラウザから「claude を終了してペインを閉じる」。paneId（%N）は tmux サーバーを

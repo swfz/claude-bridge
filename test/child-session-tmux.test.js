@@ -24,7 +24,7 @@ vi.mock('child_process', () => ({
   },
 }));
 
-const { splitPaneAndLaunch } = await import('../server/tmux-session.js');
+const { splitPaneAndLaunch, resumeInSplitPane } = await import('../server/tmux-session.js');
 const { buildChildCommand } = await import('../server/child-session.js');
 const { waitForSessionCwdById } = await import('../server/new-session.js');
 
@@ -113,6 +113,57 @@ describe('splitPaneAndLaunch', () => {
     assert.equal(pane.paneId, '%12');
     // cwd が無ければ -c を付けない
     assert.ok(!execCalls.find((c) => c.includes('split-window')).includes(' -c '));
+  });
+});
+
+describe('resumeInSplitPane（再起動後の復元で同じ window に戻す）', () => {
+  beforeEach(() => {
+    execCalls.length = 0;
+    responses = {};
+  });
+
+  it('戻したペインを割って claude --resume <id> を打ち、tiled に並べ直す', async () => {
+    responses = {
+      'split-window': '%21\tmain:4.1\n',
+      'capture-pane': () => `claude --resume ${CHILD}`,
+      'display-message': claudeAfterEnter,
+    };
+    const created = [];
+    const pane = await resumeInSplitPane({
+      claudeSessionId: CHILD,
+      parentPaneId: '%20',
+      cwd: "/home/u/it's",
+      onPaneCreated: (p) => created.push(p),
+    });
+    assert.deepEqual(pane, { paneId: '%21', target: 'main:4.1' });
+    assert.deepEqual(created, [{ paneId: '%21', target: 'main:4.1' }]);
+    const split = execCalls.find((c) => c.includes('split-window'));
+    assert.ok(split.startsWith('tmux split-window -d -t %20'));
+    assert.ok(split.includes("-c '/home/u/it'\\''s'"));
+    assert.ok(execCalls.includes('tmux select-layout -t %20 tiled'));
+    assert.ok(
+      execCalls.some((c) => c.startsWith('tmux send-keys -t %21 -l') && c.includes(`claude --resume ${CHILD}`)),
+    );
+    assert.ok(!execCalls.some((c) => c.includes('new-window')));
+  });
+
+  it('不正なセッション ID・paneId はシェルに渡す前に断る', async () => {
+    await assert.rejects(
+      resumeInSplitPane({ claudeSessionId: 'x; rm -rf ~', parentPaneId: '%20' }),
+      /Invalid claudeSessionId/,
+    );
+    await assert.rejects(resumeInSplitPane({ claudeSessionId: CHILD, parentPaneId: '%20;ls' }), /paneId/);
+    assert.equal(execCalls.length, 0);
+  });
+
+  it('割れなければペインを作る前に throw する（呼び出し側が新しい window に倒せる）', async () => {
+    responses = { 'split-window': new Error('no space for new pane') };
+    const created = [];
+    await assert.rejects(
+      resumeInSplitPane({ claudeSessionId: CHILD, parentPaneId: '%20', onPaneCreated: (p) => created.push(p) }),
+      /ペインを割れませんでした: no space/,
+    );
+    assert.equal(created.length, 0);
   });
 });
 

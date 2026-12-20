@@ -106,6 +106,8 @@ export async function enrichPanesWithSessionMeta(panes) {
         claudeSessionId: meta?.sessionId ?? null,
         // 表示用（子セッションの `<親8>/` は剥がす。child-name.js）
         sessionName: meta?.name ? displaySessionName(meta.name) : null,
+        // 剥がす前の名前（`<親8>/<タイトル>`）。再起動後の復元で、同じ window の親を 1 本目に戻すのに使う（open-tabs.js）
+        claudeName: meta?.name || null,
         status: meta?.status ?? null,
         waitingFor: meta?.waitingFor ?? null,
         slug,

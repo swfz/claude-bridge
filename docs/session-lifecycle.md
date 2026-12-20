@@ -5,6 +5,7 @@
 - `open-tabs.js` -- 再起動後の復元（詳細は「再起動後の復元」の節）。`<dataDir>/open-tabs.json` の読み書き（tmp + rename）と、保存内容・生きているペインから「繋ぎ直す / 閲覧で開く / 再開待ち」を決める純粋関数 `planRestore()` / `splitPending()` / `updatePaneSnapshot()`
 - `fork-parent.js` -- `/branch` の分岐元の ID を JSONL の先頭（最初の `forkedFrom` を持つレコードまで、最大 50 行）から引く `readForkParent()` と、ファイル単位のキャッシュ `createForkParentCache()`（`peek` / `refresh` / `set`）。分岐元を開き直すかの判定 `shouldOpenForkParent()`（`'tmux'` / `'readonly'` / null）と、開き直す本体 `createForkParentOpener(deps)`（tmux で resume・閲覧への倒し・二重起動の抑止。外との出入りは deps で差し替える）、tmux の target からセッション名を取る `tmuxSessionNameOf()` もここ（「/branch・/clear への追従」の節）
 - `child-name.js` -- サイドバーの Fork で起こす子セッションの名前の規則 `<親の claudeSessionId 先頭 8 文字>/<子タイトル>`。パース `parseChildName()`・表示名 `displaySessionName()`（`<8文字>/` を剥がす唯一の関数）・入力の整形 `sanitizeChildTitle()`・親の解決 `resolveChildParents()`。依存を持たない（`claude-session-meta.js` 等から読むので循環 import を作らない）（「サイドバーの Fork（親子関係を持たせた新規セッション）」の節）
+- `pane-restore.js` -- 再開待ちを tmux で起こす本体 `createPendingResumer(deps)`。落ちる前に同じ tmux window にいたものを同じ window に分割で戻す（グループ化と並べ替えの純粋関数 `windowKeyOf()` / `orderForResume()`、「元の window → 戻した後のペイン」の対応表。「再起動後の復元」の節の「同じ window に分割で戻す」）
 - `child-session.js` -- 子セッションを起こす本体 `createChildSessionSpawner(deps)`（親の検証・worktree 名と `claude -w … -n … --session-id …` の組み立て・ペインの分割・失敗の扱い。外との出入りは deps で差し替える）
 - `tab-replace.js` -- 同じ claudeSessionId の閲覧タブと tmux タブが並んだら閲覧タブを閉じる（「閲覧タブを tmux タブに置き換える」の節）。`planReadonlyReplacements()`（純粋関数）・`applyReadonlyReplacements()`（閉じる手順）・`createReplacementLog()`（`session_list` の `replacedTabs` に載せる直近の記録）
 
@@ -13,7 +14,7 @@
 ブリッジや PC/WSL を再起動したあとに「開いていたもの」を戻す仕組み。`<dataDir>/open-tabs.json` に次の 3 つを保存する（`server/open-tabs.js`）。
 
 - `tabs`: ブリッジの tmux タブと閲覧タブ。`broadcastSessionList()` のたびに `persistOpenTabs()` が書く（内容が変わったときだけ）。**ブリッジ ID も保存し、復元時は同じ ID で開き直す**（`activeSessionId` や `historyBoundary:<id>` がブリッジ ID に紐づいているため）。内蔵 PTY のタブは従来どおり `sessions.json`（`pastSessions`）が扱うので対象外。claudeSessionId が未解決の tmux タブは突き合わせられないので保存しない
-- `panes`: tmux 上で動いている claude のスナップショット。**ブリッジのタブにしていないものも含む**。30 秒ごとに更新し、tmux セッション名・window 名・window 番号を持つ。**tmux セッション名は `target` から取る**（`enrichPanesWithSessionMeta()` が `sessionName` を Claude 側の名前で上書きするため）。PC の終了処理中に消えないよう、tmux が応答しない間は前回のまま保ち、見えなくなったものも 2 回続けて見えなかったときだけ消す
+- `panes`: tmux 上で動いている claude のスナップショット。**ブリッジのタブにしていないものも含む**。30 秒ごとに更新し、tmux セッション名・window 名・window 番号と、Claude 側の生の名前（`claudeName`。ステータスファイルの `name` を剥がさずに。子セッションなら `<親8>/<タイトル>`。あるときだけ）を持つ。**tmux セッション名は `target` から取る**（`enrichPanesWithSessionMeta()` が `sessionName` を Claude 側の名前で上書きするため）。PC の終了処理中に消えないよう、tmux が応答しない間は前回のまま保ち、見えなくなったものも 2 回続けて見えなかったときだけ消す
 - `pending`: 起動時に動いていなかったもの（再開待ち）。ファイルに残すので、ボタンを押す前にもう一度再起動しても失われない。消えるのは次の場合だけ
   - 再開した（バナーの「まとめて tmux で再開」「再開」）か、破棄した
   - claude が動いていると分かった（起動時の `planRestore` と、再開直前の `splitPending` で見直す）
@@ -36,12 +37,32 @@
 - **`-n` の window 名は tmux のフォーマットとして展開される**（tmux 3.7c で実測。`#(cmd)` はコマンド実行になる）。そのため `escapeTmuxFormat()` で `#` を `##` にしてから `escapeForShell()` を通す
 - ブリッジのタブだったものだけ、タブも同じ ID で開き直す。すでに同じ種類のタブがあれば開き直さない。1 件の失敗で残りを止めない
 - 生きているかの読み取り（`readLiveClaude()`）は 10 秒で打ち切る。tmux が固まっていると、listen 前の復元で起動が止まるため。起動中セッションは `listRunningSessions({ metaOnly: true })` で読む（カード用のサマリ・やり残し判定は起動直後のキャッシュが空だと全件の JSONL 走査で 10 秒を超える）。**読み取りに失敗したら前回の `tabs` を `unrestoredTabs` に持ち、保存のたびに `mergeUnrestoredTabs()` で足す**（足さないと復元できなかったタブが次の保存で消え、次の起動でも戻らない）
+- 同じ tmux window にいたものは同じ window に分割で戻す（次の項）
 - 失敗はまとめて 1 回の `home_error` で知らせる
 - 同じ claudeSessionId の閲覧タブと tmux タブが両方戻ったら、閲覧タブを閉じる（「閲覧タブを tmux タブに置き換える」の節）
 
 `dismiss_restorable_tabs {claudeSessionIds?}` で破棄する（ID を省くと全件）。サーバーは接続時と変化時に `restorable_tabs {tabs, resuming}` を配り、ホームの `RestorableBanner.jsx` が描く（共有モードではセンシティブ指定のものを出さない）。
 
 接続時には `server_hello {bootId}` も送る。クライアントは再接続で bootId が変わっていたら `messagesBySession` を捨てる。停止中に進んだ分は、JSONL 監視（`attachExisting` は新着だけを流す）では届かないため。
+
+#### 同じ window に分割で戻す（pane-restore.js）
+
+落ちる前に同じ tmux window にいたペインは、再開でも同じ window に分割で戻す。サイドバーの Fork（親のペインを割って子を起こす）で作った親子を、復元後も 1 つの window に並べるのが主目的。手で割っていたペインにも同じく効く。
+
+- **グループのキー**: スナップショット（→ 再開待ち）の `(tmuxSession, windowIndex)`。どちらかが無いものはグループにせず、従来どおり単独で新しい window
+- **一括再開**: グループの 1 本目を従来どおり `resumeInTmuxWindow()` で window ごと作る（元の tmux セッション名・window 名）。残りは 1 本目の新しい paneId を `resumeInSplitPane()`（`splitPaneAndLaunch()` に `claude --resume <id>` を渡すだけ。id は `/^[\w-]+$/`、paneId は `validatePaneId()` で検証）で割って起こす。割るたびに `select-layout tiled`。cwd は従来どおり `resolveResumeCwd()`
+- **1 本目の選び方**: グループの中に Fork の親子がいれば（名前の規則 `<親8>/…` で、親の 8 文字に前方一致する claudeSessionId がグループ内にちょうど 1 件）、最初の子から親を辿った一番上を 1 本目にする。残りと、親子がいないグループは従来の並び（tmux セッション・window 番号順）。名前はスナップショットの `claudeName`、無ければ JSONL の custom-title（`readSessionTitle()` の `rawCustomTitle`）。グループが 2 件以上のときだけ読む
+- **1 件だけの「再開」**: `createPendingResumer()` が「元の `(tmuxSession, windowIndex)` → 戻した後のペイン `{paneId, claudeSessionId, windowName}`」の対応表をメモリに持つ。同じグループの別のペインがこのブリッジの起動中にすでに戻されて生きていれば、そのペインを割る。**生きているかは paneId だけで見ない**（tmux サーバーを立て直すと `%N` は振り直され、無関係な window を割って tiled にしてしまう）。押した直後に読む生きている claude ペイン（`readLiveClaude()`）に同じ paneId があり、claudeSessionId が対応表と同じか、まだ分からない（メタ未書き込み）ときだけ使う。同じ実行の中で作ったペインはそのまま使う。死んでいれば対応表から消し、従来どおり新しい window
+- **割れなかったら**（`no space for new pane` 等。ペインを作る前の失敗だけ）: その 1 本は従来どおり新しい window で起こし、ログと、まとめた `home_error`（「同じ window に分割で戻せず、新しい window で再開したセッションがあります」）に入れる。新しく作った window をそのグループの割る先の先頭にする（残りが狭い window にまた挑まないように）。**ペインを作った後の失敗**（起動確認のタイムアウト等）は window に倒さない（倒すと `claude --resume` が 2 本立ち、同じブリッジ ID のタブも二重に開く）。従来どおりタブを `failed` にして errors に積む。1 本目の window が失敗したら対応表に入れず、次の 1 本が window を作る
+- 割って戻したペインのスナップショットには 1 本目の window 名を入れる（`splitPaneAndLaunch()` の戻り値は window 名を持たないため。入れないと次に落ちたとき window 名を失う）
+- **既知の限界**
+  - 元のレイアウトそのもの（ペインの大きさ・並び・上下左右）は戻らない。tiled に並べ直したものになる。ペインが狭いと画面テキストを読む機能（選択肢プロンプト・`/btw`）の読み取りが崩れ得る（Fork と同じ）
+  - claude の動いていない（シェルだけの）ペインはスナップショットに無いので戻らない。1 本目を割る先の候補も claude の動いているペインだけなので、先に戻したペインで claude を終了しシェルだけになっていると、そこは割らずに新しい window になる
+  - 対応表はメモリだけなので、ブリッジを再起動すると消える（その後の個別再開は新しい window）
+  - 対応表に入るのはこの再開（バナーの「まとめて tmux で再開」「再開」）で戻したペインだけ。ホームの「tmux で再開」（`resume_in_tmux`）で戻したペインは入らないので、その後に同じ window のものを個別に再開しても新しい window になる
+  - 先に戻したペインで `/clear`・`/branch` をすると claudeSessionId が変わり、対応表と食い違うので、個別再開はそのペインを割らずに新しい window になる
+  - 前の世代の再開待ちが残っていると、たまたま同じ `(tmuxSession, windowIndex)` だった別の window のものと同じグループになり得る
+  - 名前が規則に合っていても、スナップショットに `claudeName` が無く（この機能より前の記録）JSONL にも custom-title が無い（`-n` が custom-title を書くかは未実測）と、親を 1 本目にできず従来の並びになる。それでも同じ window には戻る
 
 ### /branch・/clear への追従
 
@@ -80,7 +101,7 @@ tmux タブの行の Fork ボタン（`TbGitFork`）から、**会話を引き�
   - 失敗: 起こす前の検証・ペインを割れない（tmux が無い・狭すぎる）は `error`（アクティブなチャット＝親）と `home_error` で知らせる。ペインを作った後の失敗と、30 秒待っても worktree に移らない（trust していないディレクトリで `-w` が即終了した等。ペインにはシェルとエラーが残る）はタブを `failed`（赤ドット）にして同じく知らせる（`resume_in_tmux` と同じ作法）
 - **名前の取得元**: tmux / 内蔵 PTY のタブは、ステータスファイルの `name`（`readStatusByPid()` が剥がさずに返し、`refreshStatuses()` が各セッションの `claudeName` に持つ。起動直後から読める。変わったら `changed` に数える）。閲覧タブなど無いときは JSONL の custom-title（`readSessionTitle()` の `rawCustomTitle` を `refreshTabTitles()` が `jsonlClaudeName` に持つ）。起こした直後は pid が分かるまでステータスファイルを読めないので、タブを開くときに生の名前を `claudeName` に入れておく。**開いた直後のタブ**（再起動で復元した子・閲覧タブを置き換えた直後の tmux タブ）は定期更新（4 秒 / 10 秒）までどちらも持たないので、`openTmuxTab()` / `openReadonlyTab()` の後に `seedJsonlClaudeName()` が JSONL の custom-title を一度だけ読んで入れ（入ったら `broadcastSessionList()`）、`resolveChildParents()` は自分の名前が無いタブに同じ claudeSessionId の別のタブの名前を使う（無いと数秒だけ親の直下から外れて行が飛ぶ）
 - **親の解決**（`resolveChildParents()`）: `allSessions()` の最後で、名前が規則に合うタブの 8 文字を、今開いているタブの claudeSessionId（同じ ID のタブが 2 つあっても 1 件と数える。自分は除く）から前方一致で探し、**ちょうど 1 件**のときだけ `childOfSessionId`（完全な ID）を付ける。0 件・複数件なら付けない。`forkedFromSessionId`（本物の `/branch`）を持つタブには付けない。**`fork-parent.js` の永続キャッシュには混ぜない**（あちらは「親は不変」が前提だが、名前は `/rename` で変わる）
-- **表示名**: `displaySessionName()` で `<8文字>/` を剥がす。Claude 側の名前は変えない（変えると規則が消える）。呼ぶのは名前が入ってくる読み口だけで、タブ名（`readSessionTitle()` の customTitle）・ホームのカードとタイトル（`readSessionSummary()`・`normalizeRunningSession()` の name）・Analytics（custom-title）・tmux ペインの `sessionName`（`enrichPanesWithSessionMeta()`）がそろって子タイトルになる。ai-title と先頭の指示には当てない（人の発言が偶然規則に合うと化けるため）。Analytics の永続キャッシュ（`CACHE_VERSION`）は上げていないので、この変更より前に集計済みの規則どおりの名前は ID 付きのまま残る
+- **表示名**: `displaySessionName()` で `<8文字>/` を剥がす。Claude 側の名前は変えない（変えると規則が消える）。呼ぶのは名前が入ってくる読み口だけで、タブ名（`readSessionTitle()` の customTitle）・ホームのカードとタイトル（`readSessionSummary()`・`normalizeRunningSession()` の name）・Analytics（custom-title）・tmux ペインの `sessionName`（`enrichPanesWithSessionMeta()`）がそろって子タイトルになる。`enrichPanesWithSessionMeta()` は剥がす前の名前も `claudeName` に返す（再起動後の復元で親を 1 本目にするためにスナップショットへ残す。`tmux_panes` でクライアントにも届くが、新規作成ダイアログは `sessionName` だけを表示する）。ai-title と先頭の指示には当てない（人の発言が偶然規則に合うと化けるため）。Analytics の永続キャッシュ（`CACHE_VERSION`）は上げていないので、この変更より前に集計済みの規則どおりの名前は ID 付きのまま残る
 - **クライアント**: `nestForkedTabs()` は親を `forkedFromSessionId || childOfSessionId` で引く。**Star・センシティブ指定は引き継がない**（`carryMark` は「分岐先は元の履歴を丸ごと持つ」ための処理で、会話を持たない新規セッションには当てはまらないため。そのためフィールドを `forkedFromSessionId` と分けている）。入れ子にするため**グループの割り当てだけ**を `pendingChildInheritances()`（`pendingForkInheritances(…, 'childOfSessionId')`）＋ `carryGroupAssign()` で引き継ぐ（済みの記録は `sidebarForkInherited` を共用）。タブ名の title は「Fork の子セッション（親: …。会話は引き継いでいません）」
 - E2E は `e2e/child-session.spec.js`（WS を差し替え。入れ子と ID を出さないこと・tmux タブにだけボタン・ボタンと入力欄の出し入れで行の top / height / left が変わらないこと・Enter で送る / Esc で取消）。サーバーの剥がしと解決は Vitest（`test/child-session.test.js` / `test/child-session-tmux.test.js`）で見る。実際の起動（tmux）は E2E ではしない
 - **既知の限界**
@@ -93,6 +114,7 @@ tmux タブの行の Fork ボタン（`TbGitFork`）から、**会話を引き�
   - 起こしてから pid が分かるまでの数秒は状態ドットが「起動中」のまま
   - 規則は 16 進 8 文字なので、`20261219/振り返り` のような 8 桁の数字で始まる名前も規則に合い、親が見つからなくても表示では `20261219/` が剥がれる
   - 閲覧タブの子は、名前を JSONL の custom-title からしか読めないので、`-n` の名前が JSONL に書かれるまで（最初の送信まで JSONL が無い）入れ子にならない（`-n` が custom-title を書くかは未実測）
+  - 再起動後の復元では、同じ window にいた親子は同じ window に分割で戻る（親が 1 本目。「再起動後の復元」の「同じ window に分割で戻す」）。ただし元の並びではなく tiled になる
   - 実測した `split-window … <cmd>` と違い、コマンドなしで割ってからシェルに打つので、claude が即終了してもペインは閉じずにシェルとエラーが残る
 
 ### 閲覧タブを tmux タブに置き換える
