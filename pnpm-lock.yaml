@@ -200,25 +200,25 @@ importers:
     devDependencies:
       '@eslint/js':
         specifier: 10.0.1
-        version: 10.0.1(eslint@10.16.0)
+        version: 10.0.1(eslint@10.17.0)
       '@mizchi/mutator':
         specifier: 0.5.8
-        version: 0.5.8(@playwright/test@1.65.2)(vite@8.4.2)(vitest@5.1.2)
+        version: 0.5.8(@playwright/test@1.66.0)(vite@8.4.2)(vitest@5.1.2)
       '@playwright/test':
-        specifier: 1.65.2
-        version: 1.65.2
+        specifier: 1.66.0
+        version: 1.66.0
       '@vitest/coverage-v8':
         specifier: 5.1.2
         version: 5.1.2(vitest@5.1.2)
       eslint:
-        specifier: 10.16.0
-        version: 10.16.0
+        specifier: 10.17.0
+        version: 10.17.0
       eslint-config-prettier:
         specifier: 10.2.0
-        version: 10.2.0(eslint@10.16.0)
+        version: 10.2.0(eslint@10.17.0)
       eslint-plugin-react-hooks:
         specifier: 7.1.1
-        version: 7.1.1(eslint@10.16.0)
+        version: 7.1.1(eslint@10.17.0)
       globals:
         specifier: 17.15.0
         version: 17.15.0
@@ -666,8 +666,8 @@ packages:
   '@oxc-project/types@0.161.0':
     resolution: {integrity: sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==}
 
-  '@playwright/test@1.65.2':
-    resolution: {integrity: sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg==}
+  '@playwright/test@1.66.0':
+    resolution: {integrity: sha512-P+EWb/ZNUIcVi5ohPAEZaNk1udV7Q+aW+AuQ4P2QKKOrU90AGjBL4TV0zZKNTON7KkEX6i7OQJisgwIqfozbAw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -876,9 +876,6 @@ packages:
 
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
-
-  '@types/esrecurse@4.3.1':
-    resolution: {integrity: sha512-xJBAbDifo5hpffDBuHl0Y8ywswbiAp/Wi7Y/GtAgSlZyIABppyurxVueOPE8LUQOxdlgi6Zqce7uoEpqNTeiUw==}
 
   '@types/estree-jsx@1.0.5':
     resolution: {integrity: sha512-52CcUVNFyfb1A2ALocQw/Dd1BQFNmSdkuC3BkZ6iqhdMfQz7JWOFRuJFloOzjk+6WijU56m9oKXFAXc7o3Towg==}
@@ -1378,8 +1375,8 @@ packages:
     peerDependencies:
       eslint: ^3.0.0 || ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0-0 || ^9.0.0 || ^10.0.0
 
-  eslint-scope@9.1.2:
-    resolution: {integrity: sha512-xS90H51cKw0jltxmvmHy2Iai1LIqrfbw57b79w/J7MfvDfkIkFZ+kj6zC3BjtUwh150HsSSdxXZcsuv72miDFQ==}
+  eslint-scope@9.1.3:
+    resolution: {integrity: sha512-2xcpwhZm063GTeitwFjQM9AXfCFCNVJVMbvCmNbFs1H+Q8RTx/VkH3HvfvDmDAvg3xiThSTqZ7XcTMsLsHfitQ==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
   eslint-visitor-keys@3.4.3:
@@ -1390,8 +1387,8 @@ packages:
     resolution: {integrity: sha512-tD40eHxA35h0PEIZNeIjkHoDR4YjjJp34biM0mDvplBe//mB+IHCqHDGV7pxF+7MklTvighcCPPZC7ynWyjdTA==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  eslint@10.16.0:
-    resolution: {integrity: sha512-Xu3PRLG/wCaZWZ20gkExUcNqL2mWWsXTR+Lln3Sof4Y9WuA678fH9hrlQ8B6UNwbTnsKdDdBYOd2jxtycXVTGQ==}
+  eslint@10.17.0:
+    resolution: {integrity: sha512-R1P81bAAOJ6qFbOHejCVcrTNSYJkXGLeCbl5Uv6nCUmJwZ5VhCMp/69aFerVxFLe2hfD14vudMFsI9JeLmoMgQ==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
     hasBin: true
     peerDependencies:
@@ -1407,10 +1404,6 @@ packages:
   esquery@1.7.0:
     resolution: {integrity: sha512-Ap6G0WQwcU/LHsvLwON1fAQX9Zp0A2Y6Y/cJBl9r/JbW90Zyg4/zbG6zzKa2OTALELarYHmKu0GhpM5EO+7T0g==}
     engines: {node: '>=0.10'}
-
-  esrecurse@4.3.0:
-    resolution: {integrity: sha512-KmfKL3b6G+RXvP8N1vr3Tq1kL/oCFgn2NYXEtqP8/L3pKapUA4G8cFVaoF3SU323CD4XypR/ffioHmkti6/Tag==}
-    engines: {node: '>=4.0'}
 
   estraverse@5.3.0:
     resolution: {integrity: sha512-MMdARuVEQziNTeJD8DgMqmhwR11BRQ/cBP+pLtYdSTnf3MIO8fFeiINEbX36ZdNlfU/7A9f3gUw49B3oQsvwBA==}
@@ -2081,13 +2074,13 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  playwright-core@1.65.2:
-    resolution: {integrity: sha512-aHu9F46Mx5ha9iiB+VLZMUUtex3PBw4am9MHptc0IXaJhz++6YXsH96eEyThwCwMkIUiB8TdZcwXqnb3xKDzmA==}
+  playwright-core@1.66.0:
+    resolution: {integrity: sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.2:
-    resolution: {integrity: sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==}
+  playwright@1.66.0:
+    resolution: {integrity: sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -2627,9 +2620,9 @@ snapshots:
 
   '@chevrotain/utils@13.2.0': {}
 
-  '@eslint-community/eslint-utils@4.10.1(eslint@10.16.0)':
+  '@eslint-community/eslint-utils@4.10.1(eslint@10.17.0)':
     dependencies:
-      eslint: 10.16.0
+      eslint: 10.17.0
       eslint-visitor-keys: 3.4.3
 
   '@eslint-community/regexpp@4.12.2': {}
@@ -2650,9 +2643,9 @@ snapshots:
     dependencies:
       '@types/json-schema': 7.0.15
 
-  '@eslint/js@10.0.1(eslint@10.16.0)':
+  '@eslint/js@10.0.1(eslint@10.17.0)':
     optionalDependencies:
-      eslint: 10.16.0
+      eslint: 10.17.0
 
   '@eslint/object-schema@3.0.5': {}
 
@@ -2720,57 +2713,57 @@ snapshots:
     dependencies:
       '@chevrotain/types': 13.2.0
 
-  '@mizchi/mutator-bun@0.5.8(@playwright/test@1.65.2)':
+  '@mizchi/mutator-bun@0.5.8(@playwright/test@1.66.0)':
     dependencies:
-      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.65.2)
+      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.66.0)
     transitivePeerDependencies:
       - '@playwright/test'
 
-  '@mizchi/mutator-core@0.5.8(@playwright/test@1.65.2)':
+  '@mizchi/mutator-core@0.5.8(@playwright/test@1.66.0)':
     dependencies:
-      '@mizchi/test-impact': 0.5.8(@playwright/test@1.65.2)
+      '@mizchi/test-impact': 0.5.8(@playwright/test@1.66.0)
       magic-string: 1.4.5
       oxc-parser: 0.159.0
     transitivePeerDependencies:
       - '@playwright/test'
 
-  '@mizchi/mutator-jest@0.5.8(@playwright/test@1.65.2)':
+  '@mizchi/mutator-jest@0.5.8(@playwright/test@1.66.0)':
     dependencies:
-      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.65.2)
+      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.66.0)
     transitivePeerDependencies:
       - '@playwright/test'
 
-  '@mizchi/mutator-playwright@0.5.8(@playwright/test@1.65.2)(vite@8.4.2)':
+  '@mizchi/mutator-playwright@0.5.8(@playwright/test@1.66.0)(vite@8.4.2)':
     dependencies:
-      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.65.2)
-      '@mizchi/test-impact': 0.5.8(@playwright/test@1.65.2)
+      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.66.0)
+      '@mizchi/test-impact': 0.5.8(@playwright/test@1.66.0)
     optionalDependencies:
-      '@playwright/test': 1.65.2
+      '@playwright/test': 1.66.0
       vite: 8.4.2
 
-  '@mizchi/mutator-typecheck@0.5.8(@playwright/test@1.65.2)':
+  '@mizchi/mutator-typecheck@0.5.8(@playwright/test@1.66.0)':
     dependencies:
-      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.65.2)
+      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.66.0)
     transitivePeerDependencies:
       - '@playwright/test'
 
-  '@mizchi/mutator-vitest@0.5.8(@playwright/test@1.65.2)(vitest@5.1.2)':
+  '@mizchi/mutator-vitest@0.5.8(@playwright/test@1.66.0)(vitest@5.1.2)':
     dependencies:
-      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.65.2)
+      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.66.0)
     optionalDependencies:
       vitest: 5.1.2(@vitest/coverage-v8@5.1.2)(vite@8.4.2)
     transitivePeerDependencies:
       - '@playwright/test'
 
-  '@mizchi/mutator@0.5.8(@playwright/test@1.65.2)(vite@8.4.2)(vitest@5.1.2)':
+  '@mizchi/mutator@0.5.8(@playwright/test@1.66.0)(vite@8.4.2)(vitest@5.1.2)':
     dependencies:
-      '@mizchi/mutator-bun': 0.5.8(@playwright/test@1.65.2)
-      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.65.2)
-      '@mizchi/mutator-jest': 0.5.8(@playwright/test@1.65.2)
-      '@mizchi/mutator-playwright': 0.5.8(@playwright/test@1.65.2)(vite@8.4.2)
-      '@mizchi/mutator-typecheck': 0.5.8(@playwright/test@1.65.2)
-      '@mizchi/mutator-vitest': 0.5.8(@playwright/test@1.65.2)(vitest@5.1.2)
-      '@mizchi/test-impact': 0.5.8(@playwright/test@1.65.2)
+      '@mizchi/mutator-bun': 0.5.8(@playwright/test@1.66.0)
+      '@mizchi/mutator-core': 0.5.8(@playwright/test@1.66.0)
+      '@mizchi/mutator-jest': 0.5.8(@playwright/test@1.66.0)
+      '@mizchi/mutator-playwright': 0.5.8(@playwright/test@1.66.0)(vite@8.4.2)
+      '@mizchi/mutator-typecheck': 0.5.8(@playwright/test@1.66.0)
+      '@mizchi/mutator-vitest': 0.5.8(@playwright/test@1.66.0)(vitest@5.1.2)
+      '@mizchi/test-impact': 0.5.8(@playwright/test@1.66.0)
       chokidar: 6.0.0
       get-tsconfig: 4.14.3
     transitivePeerDependencies:
@@ -2779,13 +2772,13 @@ snapshots:
       - vite
       - vitest
 
-  '@mizchi/test-impact@0.5.8(@playwright/test@1.65.2)':
+  '@mizchi/test-impact@0.5.8(@playwright/test@1.66.0)':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       oxc-parser: 0.159.0
       typescript: 6.0.3
     optionalDependencies:
-      '@playwright/test': 1.65.2
+      '@playwright/test': 1.66.0
 
   '@oxc-parser/binding-android-arm-eabi@0.159.0':
     optional: true
@@ -2848,9 +2841,9 @@ snapshots:
 
   '@oxc-project/types@0.161.0': {}
 
-  '@playwright/test@1.65.2':
+  '@playwright/test@1.66.0':
     dependencies:
-      playwright: 1.65.2
+      playwright: 1.66.0
 
   '@rolldown/binding-android-arm-eabi@1.4.0':
     optional: true
@@ -3031,8 +3024,6 @@ snapshots:
       '@types/ms': 2.1.0
 
   '@types/deep-eql@4.0.2': {}
-
-  '@types/esrecurse@4.3.1': {}
 
   '@types/estree-jsx@1.0.5':
     dependencies:
@@ -3502,35 +3493,33 @@ snapshots:
 
   escape-string-regexp@5.0.0: {}
 
-  eslint-config-prettier@10.2.0(eslint@10.16.0):
+  eslint-config-prettier@10.2.0(eslint@10.17.0):
     dependencies:
-      eslint: 10.16.0
+      eslint: 10.17.0
 
-  eslint-plugin-react-hooks@7.1.1(eslint@10.16.0):
+  eslint-plugin-react-hooks@7.1.1(eslint@10.17.0):
     dependencies:
       '@babel/core': 7.29.7
       '@babel/parser': 7.29.8
-      eslint: 10.16.0
+      eslint: 10.17.0
       hermes-parser: 0.25.1
       zod: 4.4.3
       zod-validation-error: 4.0.2(zod@4.4.3)
     transitivePeerDependencies:
       - supports-color
 
-  eslint-scope@9.1.2:
+  eslint-scope@9.1.3:
     dependencies:
-      '@types/esrecurse': 4.3.1
       '@types/estree': 1.0.9
-      esrecurse: 4.3.0
       estraverse: 5.3.0
 
   eslint-visitor-keys@3.4.3: {}
 
   eslint-visitor-keys@5.0.1: {}
 
-  eslint@10.16.0:
+  eslint@10.17.0:
     dependencies:
-      '@eslint-community/eslint-utils': 4.10.1(eslint@10.16.0)
+      '@eslint-community/eslint-utils': 4.10.1(eslint@10.17.0)
       '@eslint-community/regexpp': 4.12.2
       '@eslint/config-array': 0.23.7
       '@eslint/config-helpers': 0.7.0
@@ -3544,7 +3533,7 @@ snapshots:
       cross-spawn: 7.1.2
       debug: 4.4.3
       escape-string-regexp: 4.0.0
-      eslint-scope: 9.1.2
+      eslint-scope: 9.1.3
       eslint-visitor-keys: 5.0.1
       espree: 11.2.0
       esquery: 1.7.0
@@ -3570,10 +3559,6 @@ snapshots:
       eslint-visitor-keys: 5.0.1
 
   esquery@1.7.0:
-    dependencies:
-      estraverse: 5.3.0
-
-  esrecurse@4.3.0:
     dependencies:
       estraverse: 5.3.0
 
@@ -4447,11 +4432,11 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.65.2: {}
+  playwright-core@1.66.0: {}
 
-  playwright@1.65.2:
+  playwright@1.66.0:
     dependencies:
-      playwright-core: 1.65.2
+      playwright-core: 1.66.0
 
   points-on-curve@0.2.0: {}
 
