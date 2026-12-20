@@ -600,5 +600,7 @@ describe('getAnalytics', () => {
     assert.deepEqual(await titleOf(ai('古い'), ai('自動'), ai('')), ['自動']);
     assert.deepEqual(await titleOf(custom('付けた\n名前'), ai('自動')), ['付けた 名前']);
     assert.deepEqual(await titleOf(ai('自動'), custom('付けた'), custom('')), ['自動']);
+    // 子セッションの名前（`<親8>/<子タイトル>`）は子タイトルだけにする
+    assert.deepEqual(await titleOf(custom('abcdef12/子のタイトル')), ['子のタイトル']);
   });
 });

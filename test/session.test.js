@@ -655,6 +655,19 @@ describe('SessionManager', () => {
     assert.equal(s.statusSessionId, 'bbbb-2');
   });
 
+  it('refreshStatuses はステータスファイルの name を持ち、変わったら true を返す', async () => {
+    const m = new SessionManager(fakeStorage());
+    const s = m.createSession({ name: 'n', cwd: '/c' });
+    let name = 'abcdef12/子';
+    const readStatus = async () => ({ status: s.status, waitingFor: s.waitingFor, name });
+    assert.equal(await m.refreshStatuses({ readStatus }), true);
+    assert.equal(s.claudeName, 'abcdef12/子');
+    assert.equal(await m.refreshStatuses({ readStatus }), false);
+    name = null;
+    assert.equal(await m.refreshStatuses({ readStatus }), false);
+    assert.equal(s.claudeName, 'abcdef12/子');
+  });
+
   it('refreshStatuses は終了したセッション（pid なし）を飛ばす', async () => {
     const m = new SessionManager(fakeStorage());
     const s = m.createSession({ name: 'n', cwd: '/c' });

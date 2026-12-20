@@ -18,6 +18,8 @@ import {
 } from './claude-sessions.js';
 import { JsonlWatcher, nextWatchedSessionId } from './jsonl-watcher.js';
 import { createForkParentCache, createForkParentOpener } from './fork-parent.js';
+import { resolveChildParents, seedJsonlClaudeName } from './child-name.js';
+import { createChildSessionSpawner } from './child-session.js';
 import { applyReadonlyReplacements, createReplacementLog, planReadonlyReplacements } from './tab-replace.js';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
 import { nextTabName } from './tab-title.js';
@@ -43,6 +45,7 @@ import {
   resumeInTmuxWindow,
   setTmuxDriftHandler,
   launchInTmuxWindow,
+  splitPaneAndLaunch,
   TmuxSessionManager,
 } from './tmux-session.js';
 import { enrichPanesWithSessionMeta, readStatusByPid } from './claude-session-meta.js';
@@ -470,7 +473,7 @@ function allSessions() {
   // watcher が把握している JSONL から claudeSessionId / projectDir を付与する。
   // ブラウザ再読込後にクライアントが履歴を再取得できるようにするため。
   // 分岐先なら分岐元の ID（forkedFromSessionId）も付ける
-  return sessions.map((s) => {
+  const withParents = sessions.map((s) => {
     const meta = jsonlWatcher.getSessionMeta(s.id);
     const file = jsonlWatcher.getTargetFile(s.id);
     let forkedFromSessionId = null;
@@ -482,6 +485,12 @@ function allSessions() {
     return forkedFromSessionId && forkedFromSessionId !== withMeta.claudeSessionId
       ? { ...withMeta, forkedFromSessionId }
       : withMeta;
+  });
+  // 名前の規則（`<親8>/<子タイトル>`）で親を持つ子セッションに childOfSessionId を付ける（child-name.js）。
+  // 名前は tmux / 内蔵 PTY ならステータスファイルの name（起動直後から読める）、無ければ JSONL の custom-title
+  return resolveChildParents(withParents, (s) => {
+    const live = findSession(s.id);
+    return live?.claudeName || live?.jsonlClaudeName || null;
   });
 }
 
@@ -711,16 +720,62 @@ async function startNewSessionInTmux(ws, { name, userNamed, cwd, worktree, workt
   const worktreeCwd = await waitForSessionCwdById(claudeSessionId);
   if (!worktreeCwd || tmuxSessionManager.getSession(tab.id) !== tab) return;
   tab.cwd = worktreeCwd;
+  rewatchFromStart(tab, worktreeCwd, claudeSessionId);
+  broadcastSessionList();
+}
+
+// -w の claude が worktree へ移った後、JSONL の監視をその cwd から作った置き場に張り直す。
+// 既に書かれた行も配る（fromStart）。新規作成（tmux）と子セッション（Fork）で共用する
+function rewatchFromStart(tab, cwd, claudeSessionId) {
   jsonlWatcher.stopWatching(tab.id);
   jsonlWatcher.startWatching({
     bridgeSessionId: tab.id,
-    cwd: worktreeCwd,
+    cwd,
     sessionId: claudeSessionId,
     fromStart: true,
     onMessage: (chatMsg) => broadcast(chatMsg),
   });
-  broadcastSessionList();
 }
+
+// サイドバーの Fork: 親の tmux ペインを割って、名前の規則で親を示す新規セッションを起こす（child-session.js）。
+// 子のタブは session_opened を送らない（アクティブタブを奪わず、親に留まったまま続けて作れるように）
+const childSpawner = createChildSessionSpawner({
+  getParent: (tabId) => {
+    const tab = tmuxSessionManager.getSession(tabId);
+    if (!tab) return null;
+    const meta = jsonlWatcher.getSessionMeta(tab.id);
+    return {
+      paneId: tab.paneId,
+      cwd: tab.cwd,
+      claudeSessionId: meta?.claudeSessionId || null,
+      projectDir: meta?.projectDir,
+    };
+  },
+  resolveCwd: (args) => resolveResumeCwd(args),
+  isGitRepo: (cwd) => isGitRepo(cwd),
+  splitPane: (args) => splitPaneAndLaunch(args),
+  openTab: ({ paneId, target, cwd, title, rawName, claudeSessionId }) => {
+    const { session } = openTmuxTab({
+      paneId,
+      // 子タイトルは人が付けた名前なので、ai-title で上書きしない
+      name: title,
+      userNamed: true,
+      cwd,
+      target,
+      claudePid: null,
+      claudeSessionId,
+      status: 'starting',
+    });
+    // pid が分かってステータスファイルの name が読めるまでの間も入れ子にする
+    session.claudeName = rawName;
+    return session;
+  },
+  waitForCwd: (sessionId, worktreeName) => waitForSessionCwdById(sessionId, { worktreeName }),
+  rewatch: (tab, cwd, sessionId) => rewatchFromStart(tab, cwd, sessionId),
+  isCurrent: (tab) => tmuxSessionManager.getSession(tab.id) === tab,
+  onChange: () => broadcastSessionList(),
+  log: (message) => console.error(message),
+});
 
 // tmux タブを作って JSONL 監視を始めるところまで（ws には何も送らない）。
 // 起動時の復元と一括再開はこれだけを使う（session_opened でアクティブタブを奪わないため）
@@ -766,7 +821,24 @@ function openTmuxTab({
       onMessage: (chatMsg) => broadcast(chatMsg),
     });
   }
+  seedClaudeName(session);
   return { session, resolved };
+}
+
+// 開いた直後のタブに JSONL の custom-title（子セッションの規則の名前）を一度だけ読んで入れる。
+// 入ったら session_list を配り直す（復元した子が定期更新を待たずに親の直下に入るように）
+function seedClaudeName(session) {
+  const meta = jsonlWatcher.getSessionMeta(session.id);
+  if (!meta?.projectDir || !meta.claudeSessionId) return;
+  seedJsonlClaudeName(
+    session,
+    join(CLAUDE_PROJECTS_DIR, meta.projectDir, `${meta.claudeSessionId}.jsonl`),
+    readSessionTitle,
+  )
+    .then((changed) => {
+      if (changed && findSession(session.id) === session) broadcastSessionList();
+    })
+    .catch(() => {});
 }
 
 // 閲覧タブを作って JSONL 監視を始めるところまで（open_readonly_session と復元で共用）
@@ -795,6 +867,7 @@ function openReadonlyTab({ id, name, userNamed, cwd, claudeSessionId, projectDir
     readonlySessionManager.remove(session.id);
     throw e;
   }
+  seedClaudeName(session);
   return session;
 }
 
@@ -1376,6 +1449,12 @@ async function refreshTabTitles() {
       const titles = await readSessionTitle(
         join(CLAUDE_PROJECTS_DIR, meta.projectDir, `${meta.claudeSessionId}.jsonl`),
       );
+      // 剥がす前の `/rename`（`-n`）の名前。ステータスファイルを持たない閲覧タブの親の解決に使う
+      const rawCustomTitle = titles?.rawCustomTitle || null;
+      if (titles && rawCustomTitle !== (session.jsonlClaudeName || null)) {
+        session.jsonlClaudeName = rawCustomTitle;
+        changed = true;
+      }
       const name = nextTabName(session, titles);
       if (!name || name === session.name) continue;
       session.name = name;
@@ -2231,6 +2310,19 @@ wss.on('connection', (ws) => {
           }
           sendTo(ws, { type: 'home_error', message });
         }
+        break;
+      }
+
+      case 'spawn_child_session': {
+        // サイドバーの Fork。親（msg.sessionId）の paneId / claudeSessionId / cwd はサーバー側の値だけを使う。
+        // 失敗はアクティブなチャット（親に留まっている）とホームの両方に出す
+        const notify = (message) => {
+          sendTo(ws, { type: 'error', message });
+          sendTo(ws, { type: 'home_error', message });
+        };
+        childSpawner
+          .spawn({ parentTabId: msg.sessionId, title: msg.title }, { notify })
+          .catch((e) => notify(`子セッションを起こせませんでした: ${e.message}`));
         break;
       }
 

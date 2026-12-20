@@ -173,13 +173,25 @@ describe('readSessionTitle', () => {
     const dir = await mkdtemp(join(tmpdir(), 'cb-title-'));
     const file = join(dir, 's.jsonl');
     await writeFile(file, jsonl([userRecord('最初の指示'), ...filler(45)]));
-    assert.deepEqual(await readSessionTitle(file), { title: '最初の指示', customTitle: '' });
+    assert.deepEqual(await readSessionTitle(file), { title: '最初の指示', customTitle: '', rawCustomTitle: '' });
 
     await appendFile(file, jsonl([{ type: 'ai-title', aiTitle: '自動のタイトル' }]));
-    assert.deepEqual(await readSessionTitle(file), { title: '自動のタイトル', customTitle: '' });
+    assert.deepEqual(await readSessionTitle(file), { title: '自動のタイトル', customTitle: '', rawCustomTitle: '' });
 
     await appendFile(file, jsonl([{ type: 'custom-title', customTitle: '付け直し' }]));
-    assert.deepEqual(await readSessionTitle(file), { title: '付け直し', customTitle: '付け直し' });
+    assert.deepEqual(await readSessionTitle(file), {
+      title: '付け直し',
+      customTitle: '付け直し',
+      rawCustomTitle: '付け直し',
+    });
+
+    // 子セッションの名前（`<親8>/<子タイトル>`）は表示用に剥がし、剥がす前の名前も返す
+    await appendFile(file, jsonl([{ type: 'custom-title', customTitle: 'abcdef12/子のタイトル' }]));
+    assert.deepEqual(await readSessionTitle(file), {
+      title: '子のタイトル',
+      customTitle: '子のタイトル',
+      rawCustomTitle: 'abcdef12/子のタイトル',
+    });
   });
 
   it('ファイルが無ければ null', async () => {

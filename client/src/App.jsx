@@ -31,6 +31,7 @@ import {
   carryMark,
   detectSessionSwitches,
   loadForkInherited,
+  pendingChildInheritances,
   pendingForkInheritances,
   saveForkInherited,
 } from './utils/sessionSwitch.js';
@@ -381,7 +382,9 @@ export default function App() {
         setSensitiveSessions((prev) => carryMark(prev, from, to));
         setStarredSessions((prev) => carryMark(prev, from, to));
       }
-      const inherits = [...switches, ...forks];
+      // サイドバーの Fork で起こした子（childOfSessionId）はグループの割り当てだけを引き継ぐ（Star・センシティブは付けない）
+      const children = pendingChildInheritances(msg.sessions, done).filter((f) => !switchedTo.has(f.to));
+      const inherits = [...switches, ...forks, ...children];
       if (inherits.length > 0) {
         setTabGroupState((prev) => {
           const next = inherits.reduce((st, { from, to }) => carryGroupAssign(st, from, to), prev);
@@ -1384,6 +1387,13 @@ export default function App() {
     [send],
   );
 
+  // サイドバーの Fork: 親の tmux ペインを割って子セッションを起こす。アクティブタブは親のまま
+  // （子のタブは session_list で増えるだけ）。失敗は error / home_error で返る
+  const handleSpawnChild = useCallback(
+    (session, title) => send({ type: 'spawn_child_session', sessionId: session.id, title }),
+    [send],
+  );
+
   const handleTerminateTmuxTab = useCallback(
     (session) =>
       handleTerminateTmux({
@@ -2262,6 +2272,7 @@ export default function App() {
             onRemovePast={handleRemovePastSession}
             onDetachTmux={handleDetachTmux}
             onTerminateTmux={handleTerminateTmuxTab}
+            onSpawnChild={handleSpawnChild}
             onCloseReadonly={handleCloseReadonly}
             onToggleStar={handleToggleStar}
             onToggleSensitive={handleToggleSensitive}

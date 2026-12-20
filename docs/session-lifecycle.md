@@ -4,6 +4,8 @@
 
 - `open-tabs.js` -- 再起動後の復元（詳細は「再起動後の復元」の節）。`<dataDir>/open-tabs.json` の読み書き（tmp + rename）と、保存内容・生きているペインから「繋ぎ直す / 閲覧で開く / 再開待ち」を決める純粋関数 `planRestore()` / `splitPending()` / `updatePaneSnapshot()`
 - `fork-parent.js` -- `/branch` の分岐元の ID を JSONL の先頭（最初の `forkedFrom` を持つレコードまで、最大 50 行）から引く `readForkParent()` と、ファイル単位のキャッシュ `createForkParentCache()`（`peek` / `refresh` / `set`）。分岐元を開き直すかの判定 `shouldOpenForkParent()`（`'tmux'` / `'readonly'` / null）と、開き直す本体 `createForkParentOpener(deps)`（tmux で resume・閲覧への倒し・二重起動の抑止。外との出入りは deps で差し替える）、tmux の target からセッション名を取る `tmuxSessionNameOf()` もここ（「/branch・/clear への追従」の節）
+- `child-name.js` -- サイドバーの Fork で起こす子セッションの名前の規則 `<親の claudeSessionId 先頭 8 文字>/<子タイトル>`。パース `parseChildName()`・表示名 `displaySessionName()`（`<8文字>/` を剥がす唯一の関数）・入力の整形 `sanitizeChildTitle()`・親の解決 `resolveChildParents()`。依存を持たない（`claude-session-meta.js` 等から読むので循環 import を作らない）（「サイドバーの Fork（親子関係を持たせた新規セッション）」の節）
+- `child-session.js` -- 子セッションを起こす本体 `createChildSessionSpawner(deps)`（親の検証・worktree 名と `claude -w … -n … --session-id …` の組み立て・ペインの分割・失敗の扱い。外との出入りは deps で差し替える）
 - `tab-replace.js` -- 同じ claudeSessionId の閲覧タブと tmux タブが並んだら閲覧タブを閉じる（「閲覧タブを tmux タブに置き換える」の節）。`planReadonlyReplacements()`（純粋関数）・`applyReadonlyReplacements()`（閉じる手順）・`createReplacementLog()`（`session_list` の `replacedTabs` に載せる直近の記録）
 
 ### 再起動後の復元（open-tabs.json）
@@ -62,6 +64,36 @@
 - **キーの引き継ぎ（クライアント）**: App の `session_list` 受信で、タブごとの前回の claudeSessionId と比べ（`utils/sessionSwitch.js` の `detectSessionSwitches()`。null をまたぐ変化は数えない）、A→B なら Star とセンシティブ指定を B にも付ける（`carryMark()`。A は残す。分岐先は元の履歴を丸ごと持つので、共有モードで漏らさないため）。effect ではなく受信ハンドラで `setSessions` と同じバッチにする（共有モードで B が未指定のまま 1 フレーム描かれないように）。差分の未送信の指摘・確認済みは `migrateSession` / `migrateReviewed` で B へ移す。**タブの並び（`sidebarTabOrder`）・グループの割り当て（`sidebarTabGroups.assign`）の A のキーは置き換えない**（分岐元 A を開き直したタブが使うため）。**A に手動グループの割り当てがあれば B にも同じ割り当てを足す**（`carryGroupAssign()`。B を A の直下に入れ子にするため。`/clear` の付け替えでも足す＝同じタブがグループから外れないように）。並びは足さない（入れ子で A の直下に来るので不要）
 - **ブラウザを閉じていた間の分岐**: 上の比較はメモリ上の前回値なので取りこぼす。`pendingForkInheritances()` が `forkedFromSessionId` を持つタブのうち引き継ぎ済みでない子を親から先に返し（A→B→C を続けて分岐したとき B より先に C を当てると取りこぼすため）、同じく Star・センシティブ指定・グループの割り当てを引き継ぐ。**子ごとに一度だけ**で、済んだ子の ID は localStorage `sidebarForkInherited`（最大 500 件、古いものから捨てる）に覚える（人が子から外した印を毎回付け直さないため）。付け替え（`detectSessionSwitches`）で引き継いだ子も済みに入れる
 - **既知の限界**: `/clear` 後も、リロードするまで古い会話がチャットに残る。検知した時点で分岐先の JSONL がまだ無いと onForked が遅れて呼ばれ、その間 B は並びの末尾に出てから A の直下へ移る。ページを読み込んだ直後は `forkedFromSessionId` が届くまで（サーバーの読み取り待ち）分岐先が親の印なしで描かれ得る。グループの割り当てがブリッジ ID をキーに付いていた（claudeSessionId 未解決のうちに D&D した）場合は、A のタブが自動グループへ行くので入れ子にならない。分岐元を tmux で再開するときは window ができるまで（数百 ms〜数秒）A のタブが無く、その間 B は普通のタブとして出る。B のタブが開いていない 2 段の分岐（A→B→C で C だけ開いている）は親が見えないので印を引き継げない
+
+### サイドバーの Fork（親子関係を持たせた新規セッション）
+
+tmux タブの行の Fork ボタン（`TbGitFork`）から、**会話を引き継がない新規セッション**を親のペインを割って起こし、サイドバーでは `/branch` の子と同じく親の直下に入れ子で出す。親子は Claude 側のセッション名の規則 `<親の claudeSessionId 先頭 8 文字>/<子タイトル>` だけで表し、別ファイルには保存しない（`/branch` の `forkedFrom` は会話を複製したときにしか付かず、`claude --resume <id> --fork-session` の JSONL にも付かないため。v2.1.353 で実測）。
+
+- **起動の流れ**: クライアントは `spawn_child_session {sessionId: 親のブリッジタブ ID, title}` を送る。サーバー（`child-session.js`）は次の順に進める
+  - 親は `tmuxSessionManager` のタブに限り、paneId（`%<数字>`）・claudeSessionId（`jsonlWatcher.getSessionMeta()`。先頭 8 文字が 16 進）・cwd はクライアントの値ではなくサーバー側の値を使う
+  - タイトルは改行・タブを空白に潰し、前後の空白を除き 100 文字で切る（`sanitizeChildTitle()`）。空なら断る
+  - cwd は `resolveResumeCwd()` で存在を確かめ（親の worktree が消えていれば元リポジトリ）、`-w` を使うので `isGitRepo()` で git 管理下かを確かめる
+  - worktree 名はサーバーで作る（`fork-<親8>-<base36 の時刻>`。`/^[\w.-]+$/` と `WORKTREE_NAME_RE` で検証）。UUID を作って `--session-id` に渡し、`claude '-w' '<worktree>' '-n' '<親8>/<タイトル>' '--session-id' '<uuid>'` を `tmuxCommand()`（各値を `escapeForShell()`）で組む
+  - `tmux-session.js` の `splitPaneAndLaunch()` が `tmux split-window -d -P -F '#{pane_id}\t<target>' -t <親paneId> -c <cwd>` でペインを割り、**割るたびに `select-layout -t <親paneId> tiled`** で親の window を並べ直す（同じペインを `-h` で割り続けると幅が半分ずつになり、5 回で 3 桁幅になるため）。新しい window は作らない。コマンドは `launchInTmuxWindow()` と同じく `sendCommandWhenShellReady()` でシェルに打つ（`split-window <cmd>` だと対話シェルの rc を通らず、mise / nvm 経由の PATH で `claude` が見つからないことがあるため）
+  - ペインができた時点で `openTmuxTab()` で `status: 'starting'`・`userNamed: true`（ai-title で上書きしない）の tmux タブを開く。**`session_opened` は送らずアクティブタブは親のまま**（続けて何本も作れるように）。claudeSessionId は UUID を最初から渡す
+  - `-w` の claude は worktree へ移るので、`waitForSessionCwdById(uuid, {worktreeName})` でステータスファイルの cwd が `/.claude/worktrees/<その名前>` になるまで待ち（親が worktree の中にいると起動直後の cwd も `/.claude/worktrees/` を含むので、名前まで見る）、`rewatchFromStart()`（新規作成の tmux と共用）で監視をその cwd から作った置き場に `fromStart` で張り直す。**JSONL は最初の送信まで作られない**ので、それまで監視は空振りのまま待つ
+  - 失敗: 起こす前の検証・ペインを割れない（tmux が無い・狭すぎる）は `error`（アクティブなチャット＝親）と `home_error` で知らせる。ペインを作った後の失敗と、30 秒待っても worktree に移らない（trust していないディレクトリで `-w` が即終了した等。ペインにはシェルとエラーが残る）はタブを `failed`（赤ドット）にして同じく知らせる（`resume_in_tmux` と同じ作法）
+- **名前の取得元**: tmux / 内蔵 PTY のタブは、ステータスファイルの `name`（`readStatusByPid()` が剥がさずに返し、`refreshStatuses()` が各セッションの `claudeName` に持つ。起動直後から読める。変わったら `changed` に数える）。閲覧タブなど無いときは JSONL の custom-title（`readSessionTitle()` の `rawCustomTitle` を `refreshTabTitles()` が `jsonlClaudeName` に持つ）。起こした直後は pid が分かるまでステータスファイルを読めないので、タブを開くときに生の名前を `claudeName` に入れておく。**開いた直後のタブ**（再起動で復元した子・閲覧タブを置き換えた直後の tmux タブ）は定期更新（4 秒 / 10 秒）までどちらも持たないので、`openTmuxTab()` / `openReadonlyTab()` の後に `seedJsonlClaudeName()` が JSONL の custom-title を一度だけ読んで入れ（入ったら `broadcastSessionList()`）、`resolveChildParents()` は自分の名前が無いタブに同じ claudeSessionId の別のタブの名前を使う（無いと数秒だけ親の直下から外れて行が飛ぶ）
+- **親の解決**（`resolveChildParents()`）: `allSessions()` の最後で、名前が規則に合うタブの 8 文字を、今開いているタブの claudeSessionId（同じ ID のタブが 2 つあっても 1 件と数える。自分は除く）から前方一致で探し、**ちょうど 1 件**のときだけ `childOfSessionId`（完全な ID）を付ける。0 件・複数件なら付けない。`forkedFromSessionId`（本物の `/branch`）を持つタブには付けない。**`fork-parent.js` の永続キャッシュには混ぜない**（あちらは「親は不変」が前提だが、名前は `/rename` で変わる）
+- **表示名**: `displaySessionName()` で `<8文字>/` を剥がす。Claude 側の名前は変えない（変えると規則が消える）。呼ぶのは名前が入ってくる読み口だけで、タブ名（`readSessionTitle()` の customTitle）・ホームのカードとタイトル（`readSessionSummary()`・`normalizeRunningSession()` の name）・Analytics（custom-title）・tmux ペインの `sessionName`（`enrichPanesWithSessionMeta()`）がそろって子タイトルになる。ai-title と先頭の指示には当てない（人の発言が偶然規則に合うと化けるため）。Analytics の永続キャッシュ（`CACHE_VERSION`）は上げていないので、この変更より前に集計済みの規則どおりの名前は ID 付きのまま残る
+- **クライアント**: `nestForkedTabs()` は親を `forkedFromSessionId || childOfSessionId` で引く。**Star・センシティブ指定は引き継がない**（`carryMark` は「分岐先は元の履歴を丸ごと持つ」ための処理で、会話を持たない新規セッションには当てはまらないため。そのためフィールドを `forkedFromSessionId` と分けている）。入れ子にするため**グループの割り当てだけ**を `pendingChildInheritances()`（`pendingForkInheritances(…, 'childOfSessionId')`）＋ `carryGroupAssign()` で引き継ぐ（済みの記録は `sidebarForkInherited` を共用）。タブ名の title は「Fork の子セッション（親: …。会話は引き継いでいません）」
+- E2E は `e2e/child-session.spec.js`（WS を差し替え。入れ子と ID を出さないこと・tmux タブにだけボタン・ボタンと入力欄の出し入れで行の top / height / left が変わらないこと・Enter で送る / Esc で取消）。サーバーの剥がしと解決は Vitest（`test/child-session.test.js` / `test/child-session-tmux.test.js`）で見る。実際の起動（tmux）は E2E ではしない
+- **既知の限界**
+  - 会話は引き継がない（新規セッション）
+  - worktree は**親の今の HEAD から** `worktree-<名前>` ブランチで作られ、親の未コミットの変更は持ち込まれない。親が worktree の中にいても、作られるのは `<元のリポジトリ>/.claude/worktrees/<名前>`
+  - `/rename` で規則から外れる名前に変えると親子が外れる（逆に規則どおりに付ければ、Fork を使わずに `claude -n '<親8>/<タイトル>'` で起こしたセッションも入れ子になる）
+  - 親のタブを閉じる・別のグループに移すと入れ子が外れる（`/branch` の子と同じ）。親の 8 文字が他のタブと重なると親が決まらず入れ子にならない
+  - `select-layout tiled` で親の window 全体のレイアウトが変わる（人が組んだ分割も並べ直される）。ペインが狭いと Claude の画面が折り返し、画面テキストを読む機能（選択肢プロンプト・`/btw`）の読み取りが崩れ得る
+  - trust していないディレクトリでは `-w` が「accept the trust dialog, then retry with --worktree」で即終了する。ペインにシェルが残り、タブは 30 秒後に failed になる
+  - 起こしてから pid が分かるまでの数秒は状態ドットが「起動中」のまま
+  - 規則は 16 進 8 文字なので、`20261219/振り返り` のような 8 桁の数字で始まる名前も規則に合い、親が見つからなくても表示では `20261219/` が剥がれる
+  - 閲覧タブの子は、名前を JSONL の custom-title からしか読めないので、`-n` の名前が JSONL に書かれるまで（最初の送信まで JSONL が無い）入れ子にならない（`-n` が custom-title を書くかは未実測）
+  - 実測した `split-window … <cmd>` と違い、コマンドなしで割ってからシェルに打つので、claude が即終了してもペインは閉じずにシェルとエラーが残る
 
 ### 閲覧タブを tmux タブに置き換える
 

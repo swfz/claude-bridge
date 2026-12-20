@@ -5,6 +5,7 @@ import {
   TbEye,
   TbFolder,
   TbGitBranch,
+  TbGitFork,
   TbLock,
   TbLockOpen,
   TbPencil,
@@ -62,12 +63,52 @@ function miniLabel(project) {
   return String(project).slice(0, 2).toUpperCase();
 }
 
-// タブ名の title。分岐先なら分岐元（開いていればそのタブ名、無ければ ID の先頭）を添える
+// タブ名の title。分岐先なら分岐元、Fork の子なら親（開いていればそのタブ名、無ければ ID の先頭）を添える
 function forkTitleOf(session, group) {
-  const from = session.forkedFromSessionId;
+  const from = session.forkedFromSessionId || session.childOfSessionId;
   if (!from) return session.name;
   const parent = group?.sessions?.find((s) => s.claudeSessionId === from);
-  return `${session.name}\n/branch の分岐先（分岐元: ${parent?.name || from.slice(0, 8)}）`;
+  const parentLabel = parent?.name || from.slice(0, 8);
+  return session.forkedFromSessionId
+    ? `${session.name}\n/branch の分岐先（分岐元: ${parentLabel}）`
+    : `${session.name}\nFork の子セッション（親: ${parentLabel}。会話は引き継いでいません）`;
+}
+
+// Fork（子セッションを起こす）を出すタブ: 割るペインを持つ tmux タブで、親の ID が分かっているもの
+function canSpawnChild(session) {
+  return Boolean(session.alive && session.type === 'tmux' && session.paneId && session.claudeSessionId);
+}
+
+// 子タイトルの入力欄。タブの上に重ねる（行の高さ・他の行の位置を変えない）。Enter で起こし、Esc・外へのフォーカス移動で取り消す
+function ChildTitleInput({ parentName, onSubmit, onCancel }) {
+  const [value, setValue] = useState('');
+  const stop = (e) => e.stopPropagation();
+  return (
+    <input
+      className="tab-child-input"
+      autoFocus
+      value={value}
+      maxLength={100}
+      placeholder="子セッションのタイトル"
+      title={`${parentName} の子セッション（会話は引き継がない新規）のタイトル。Enter で起動・Esc で取消`}
+      aria-label={`${parentName} の子セッションのタイトル`}
+      onChange={(e) => setValue(e.target.value)}
+      onClick={stop}
+      onMouseDown={stop}
+      onBlur={onCancel}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onCancel();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (value.trim()) onSubmit(value.trim());
+        }
+      }}
+    />
+  );
 }
 
 // グループの色を選ぶパレット（見出しの直下に差し込む）。selected は固定した色の番号、null なら自動
@@ -121,6 +162,7 @@ export default function SessionTabs({
   onRemovePast,
   onDetachTmux,
   onTerminateTmux,
+  onSpawnChild,
   onCloseReadonly,
   onToggleStar,
   onToggleSensitive,
@@ -168,6 +210,8 @@ export default function SessionTabs({
   const [dragId, setDragId] = useState(null);
   const [dragGroupKey, setDragGroupKey] = useState(null);
   const [dropTarget, setDropTarget] = useState(null); // {id, after} | {group}
+  // 子タイトルを入力しているタブの id（Fork ボタンで開く）
+  const [childInputFor, setChildInputFor] = useState(null);
   // 色を選んでいるグループのキー（見出しのドットのクリックで開く）
   const [colorPickerKey, setColorPickerKey] = useState(null);
   // Esc・パレットの外側のクリックで閉じる
@@ -193,7 +237,8 @@ export default function SessionTabs({
   }, []);
   const movedGroupKey = (groupKey) => (groupKey && groupKey !== dragGroupKey ? groupKey : undefined);
   const dndPropsOf = (session, groupKey) =>
-    onReorder
+    // 子タイトルの入力中はドラッグさせない（入力欄の文字選択がタブの D&D になるため）
+    onReorder && childInputFor !== session.id
       ? {
           draggable: true,
           onDragStart: (e) => {
@@ -574,6 +619,19 @@ export default function SessionTabs({
               {isSensitiveTab ? <TbLock /> : <TbLockOpen />}
             </button>
           )}
+          {onSpawnChild && canSpawnChild(session) && (
+            <button
+              className="tab-action tab-spawn-child"
+              onClick={(e) => {
+                e.stopPropagation();
+                setChildInputFor(session.id);
+              }}
+              title="子セッションを起こす（会話は引き継がず、このペインを割って worktree で新規に起動）"
+              aria-label="子セッションを起こす"
+            >
+              <TbGitFork />
+            </button>
+          )}
           {session.alive && session.type === 'tmux' && onTerminateTmux && (
             <button
               className="tab-action tab-terminate"
@@ -615,6 +673,16 @@ export default function SessionTabs({
             <TbX />
           </button>
         </span>
+        {childInputFor === session.id && onSpawnChild && canSpawnChild(session) && (
+          <ChildTitleInput
+            parentName={session.name}
+            onSubmit={(title) => {
+              setChildInputFor(null);
+              onSpawnChild(session, title);
+            }}
+            onCancel={() => setChildInputFor(null)}
+          />
+        )}
       </div>
     );
   }

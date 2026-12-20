@@ -6,6 +6,7 @@ import { SESSIONS_DIR } from './claude-session-meta.js';
 import { readSessionSummaryFor } from './session-summary.js';
 import { readSessionCompletion } from './session-completion.js';
 import { CLAUDE_PROJECTS_DIR, cwdToProjectDir } from './jsonl-utils.js';
+import { displaySessionName } from './child-name.js';
 
 const execAsync = promisify(exec);
 
@@ -27,7 +28,8 @@ export function normalizeRunningSession(meta) {
     pid,
     sessionId: meta.sessionId,
     cwd: meta.cwd || '',
-    name: meta.name || null,
+    // 表示用（子セッションの `<親8>/` は剥がす。child-name.js）
+    name: meta.name ? displaySessionName(meta.name) : null,
     status: meta.status || null,
     // 選択肢・ツール許可の待ち（"input needed" / "permission prompt"）。ホームの「返事待ち」判定に使う
     waitingFor: meta.waitingFor || null,

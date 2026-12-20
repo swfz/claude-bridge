@@ -172,6 +172,23 @@ describe('TmuxSessionManager', () => {
       assert.equal(session.statusSessionId, 'bbbb-2');
     });
 
+    it('ステータスファイルの name（子セッションの親の解決用）を剥がさずに持ち、変わったら changed に数える', async () => {
+      const session = manager.attachPane({ paneId: '%8', name: 's1', cwd: '/a', target: '0:1.1', claudePid: 88 });
+      const resolvePids = async () => new Map();
+      let name = 'abcdef12/子';
+      const readStatus = async () => ({ status: 'idle', waitingFor: null, name });
+      assert.equal(await manager.refreshStatuses({ resolvePids, readStatus }), true);
+      assert.equal(session.claudeName, 'abcdef12/子');
+      assert.equal(await manager.refreshStatuses({ resolvePids, readStatus }), false);
+      name = '付け直した';
+      assert.equal(await manager.refreshStatuses({ resolvePids, readStatus }), true);
+      assert.equal(session.claudeName, '付け直した');
+      // 読めなかった回は前の値を保つ
+      name = null;
+      assert.equal(await manager.refreshStatuses({ resolvePids, readStatus }), false);
+      assert.equal(session.claudeName, '付け直した');
+    });
+
     it('leaves claudePid null when resolvePids cannot find it', async () => {
       const session = manager.attachPane({
         paneId: '%9',

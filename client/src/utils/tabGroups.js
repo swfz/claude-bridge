@@ -82,7 +82,7 @@ function parentRank(session) {
 // 分岐（`/branch`）の入れ子の深さの上限。これより深いものはこの段に揃える
 export const MAX_FORK_DEPTH = 2;
 
-// グループ内のタブを、分岐元（forkedFromSessionId）の直後に分岐先が来るよう並べ直し、深さを返す。
+// グループ内のタブを、分岐元（forkedFromSessionId。Fork の子は childOfSessionId）の直後に分岐先が来るよう並べ直し、深さを返す。
 // 親は「同じ列の中で今開いているタブ」から claudeSessionId で探すので、親のタブを閉じれば子は親の位置に
 // 繰り上がって普通のタブになり、孫は一段上がる。別のグループにいる親は見ない（入れ子にしない）。
 // 根（親が列に無いもの）の順と、同じ親を持つ子どうしの順は渡された順のまま。
@@ -98,7 +98,9 @@ export function nestForkedTabs(sessions) {
     if (!cur || parentRank(s) < parentRank(cur)) byClaudeId.set(s.claudeSessionId, s);
   }
   const parentOf = (s) => {
-    const p = s.forkedFromSessionId ? byClaudeId.get(s.forkedFromSessionId) : null;
+    // `/branch` の分岐元（forkedFromSessionId）か、名前の規則で示した親（childOfSessionId。サイドバーの Fork）
+    const parentId = s.forkedFromSessionId || s.childOfSessionId;
+    const p = parentId ? byClaudeId.get(parentId) : null;
     return p && p !== s ? p : null;
   };
   const children = new Map();

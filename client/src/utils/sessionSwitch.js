@@ -41,12 +41,14 @@ export function carryGroupAssign(state, from, to) {
 // 引き継ぎは子ごとに一度だけ（人が子から外した印を毎回付け直さないため）。done は引き継ぎ済みの子の ID の Set。
 // 親から先に並べて返す（A→B→C と続けて分岐したとき、B→C を先に当てると B がまだ未指定で C が取りこぼすため。
 // 呼び出し側は返した順に当てる）
-export function pendingForkInheritances(sessions, done) {
+// field は親を指すフィールド名。既定は `/branch` の forkedFromSessionId で、サイドバーの Fork で起こした子
+// （childOfSessionId）にも同じ順序づけで使う（そちらはグループの割り当てだけを引き継ぐ。下の注記）
+export function pendingForkInheritances(sessions, done, field = 'forkedFromSessionId') {
   const list = sessions || [];
   const parentOf = new Map();
   for (const s of list) {
-    if (s?.claudeSessionId && s.forkedFromSessionId && !parentOf.has(s.claudeSessionId)) {
-      parentOf.set(s.claudeSessionId, s.forkedFromSessionId);
+    if (s?.claudeSessionId && s[field] && !parentOf.has(s.claudeSessionId)) {
+      parentOf.set(s.claudeSessionId, s[field]);
     }
   }
   // 開いているタブの中で辿れる祖先の数（輪になっていても止まる）
@@ -63,12 +65,19 @@ export function pendingForkInheritances(sessions, done) {
   const seen = new Set();
   for (const s of list) {
     const to = s?.claudeSessionId;
-    const from = s?.forkedFromSessionId;
+    const from = s?.[field];
     if (!to || !from || from === to || done?.has(to) || seen.has(to)) continue;
     seen.add(to);
     out.push({ from, to, depth: depthOf(to) });
   }
   return out.sort((a, b) => a.depth - b.depth).map(({ from, to }) => ({ from, to }));
+}
+
+// サイドバーの Fork で起こした子（childOfSessionId）の引き継ぎ。会話を引き継がない新規セッションなので
+// Star・センシティブ指定は付けない（carryMark は「分岐先は元の履歴を丸ごと持つ」ための処理）。
+// 親の直下に入れ子にするため、グループの割り当て（carryGroupAssign）だけを引き継ぐ
+export function pendingChildInheritances(sessions, done) {
+  return pendingForkInheritances(sessions, done, 'childOfSessionId');
 }
 
 export const FORK_INHERITED_KEY = 'sidebarForkInherited';
