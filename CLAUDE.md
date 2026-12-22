@@ -38,17 +38,17 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 
 `.env` は読まない。必要なときだけ起動時に指定する。
 
-| 変数                               | 用途                                                                                                                                | 既定値                       | 使う場面                  |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------------------------- |
-| `PORT`                             | サーバーの待ち受けポート（`server/index.js`）                                                                                       | `3000`                       | 本番                      |
-| `E2E_PORT`                         | E2E 用 fixture サーバーのポート（`playwright.config.js`）。手元の 3199 が埋まっているとき逃がす                                     | `3199`                       | E2E                       |
-| `CLAUDE_BRIDGE_DIR`                | ブリッジのデータディレクトリ（inbox・レビュー・ピン・レート制限・ヒートマップのキャッシュ）。サーバー・フック・setup スクリプト共通 | `~/.claude-bridge`           | 本番 / テスト / E2E       |
-| `CLAUDE_BRIDGE_PROJECTS_DIR`       | Claude の JSONL の置き場（`CLAUDE_PROJECTS_DIR`）                                                                                   | `~/.claude/projects`         | E2E（fixture に差し替え） |
-| `CLAUDE_BRIDGE_SESSIONS_DIR`       | Claude のセッションステータスファイルの置き場（`<pid>.json`）                                                                       | `~/.claude/sessions`         | E2E（fixture に差し替え） |
-| `CLAUDE_BRIDGE_SHELL_TASKS_ROOT`   | Bash 出力ファイル（`tasks/<taskId>.output`）の起点（`SHELL_TASKS_ROOT`）                                                            | `<os.tmpdir()>/claude-<uid>` | E2E（fixture に差し替え） |
-| `CLAUDE_BRIDGE_WATCH_INTERVAL`     | `scripts/hooks/bridge-watch.js` の inbox ポーリング間隔（秒）                                                                       | `5`                          | 本番（フック）            |
-| `CLAUDE_BRIDGE_FORK_PARENT_RESUME` | `0` で `/branch` の分岐元を tmux で再開せず閲覧タブで開く                                                                           | 未設定（tmux で再開）        | E2E                       |
-| `CLAUDE_BRIDGE_DISABLE_GH`         | `1` で `gh` を呼ばず PR 状態を常に `unknown` にする                                                                                 | 未設定（`gh` を呼ぶ）        | テスト / E2E              |
+| 変数                               | 用途                                                                                                                                                         | 既定値                       | 使う場面                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- | ------------------------- |
+| `PORT`                             | サーバーの待ち受けポート（`server/index.js`）                                                                                                                | `3000`                       | 本番                      |
+| `E2E_PORT`                         | E2E 用 fixture サーバーのポート（`playwright.config.js`）。手元の 3199 が埋まっているとき逃がす                                                              | `3199`                       | E2E                       |
+| `CLAUDE_BRIDGE_DIR`                | ブリッジのデータディレクトリ（inbox・レビュー・ピン・レート制限・ヒートマップのキャッシュ・走査結果と検索の SQLite）。サーバー・フック・setup スクリプト共通 | `~/.claude-bridge`           | 本番 / テスト / E2E       |
+| `CLAUDE_BRIDGE_PROJECTS_DIR`       | Claude の JSONL の置き場（`CLAUDE_PROJECTS_DIR`）                                                                                                            | `~/.claude/projects`         | E2E（fixture に差し替え） |
+| `CLAUDE_BRIDGE_SESSIONS_DIR`       | Claude のセッションステータスファイルの置き場（`<pid>.json`）                                                                                                | `~/.claude/sessions`         | E2E（fixture に差し替え） |
+| `CLAUDE_BRIDGE_SHELL_TASKS_ROOT`   | Bash 出力ファイル（`tasks/<taskId>.output`）の起点（`SHELL_TASKS_ROOT`）                                                                                     | `<os.tmpdir()>/claude-<uid>` | E2E（fixture に差し替え） |
+| `CLAUDE_BRIDGE_WATCH_INTERVAL`     | `scripts/hooks/bridge-watch.js` の inbox ポーリング間隔（秒）                                                                                                | `5`                          | 本番（フック）            |
+| `CLAUDE_BRIDGE_FORK_PARENT_RESUME` | `0` で `/branch` の分岐元を tmux で再開せず閲覧タブで開く                                                                                                    | 未設定（tmux で再開）        | E2E                       |
+| `CLAUDE_BRIDGE_DISABLE_GH`         | `1` で `gh` を呼ばず PR 状態を常に `unknown` にする                                                                                                          | 未設定（`gh` を呼ぶ）        | テスト / E2E              |
 
 ## アーキテクチャ
 
@@ -61,7 +61,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 実装の詳細（実測した Claude Code の挙動、そうしている理由、WS メッセージの形、localStorage のキー）は `docs/` に機能ごとに分けてある。**下の一覧のファイルを変更・調査する前に、対応するドキュメントを必ず読む**（理由を知らずに直すと、過去に直した不具合が戻る）。複数の行に当たるときは全部読む。
 
 - **[docs/server-core.md](docs/server-core.md)** -- PTY / tmux への接続と送信、JSONL の読み取りと監視、新規作成・再開、保存、起動中一覧
-  - server: `index.js` `session.js` `tmux-session.js` `vim-mode.js` `jsonl-watcher.js` `jsonl-utils.js` `jsonl-incremental.js` `claude-sessions.js` `claude-session-meta.js` `session-summary.js` `new-session.js` `resume-cwd.js` `open-session.js` `storage.js` `running-sessions.js`
+  - server: `index.js` `session.js` `tmux-session.js` `vim-mode.js` `jsonl-watcher.js` `jsonl-utils.js` `jsonl-incremental.js` `session-scan.js` `scan-store.js` `claude-sessions.js` `claude-session-meta.js` `session-summary.js` `new-session.js` `resume-cwd.js` `open-session.js` `storage.js` `running-sessions.js`
   - client: `NewSessionDialog` `utils/recentDirs.js`
 - **[docs/session-lifecycle.md](docs/session-lifecycle.md)** -- 再起動後の復元、`/branch`・`/clear` への追従、サイドバーの Fork（親子関係を持たせた新規セッション）、閲覧タブ → tmux タブの置き換え
   - server: `open-tabs.js` `fork-parent.js` `tab-replace.js` `child-name.js` `child-session.js` `pane-restore.js`

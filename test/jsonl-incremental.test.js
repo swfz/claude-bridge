@@ -186,7 +186,7 @@ describe('createIncrementalReader', () => {
     assert.equal(calls.collect, 2);
   });
 
-  it('キャッシュが cacheMax 件に達したら捨てて読み直す', async () => {
+  it('cacheMax 件を超えたら、使っていない順に 1 件だけ外す', async () => {
     const fileA = await tmpFile('a.jsonl');
     const fileB = await tmpFile('b.jsonl');
     await writeFile(fileA, line({ kind: 'keep', n: 1 }));
@@ -201,9 +201,23 @@ describe('createIncrementalReader', () => {
     const fileC = await tmpFile('c.jsonl');
     await writeFile(fileC, line({ kind: 'keep', n: 3 }));
     await reader.read(fileC);
-    // C を足すときに捨てたので A は読み直しになる
+    assert.equal(calls.collect, 3);
+    // 直前に使った A は残り、B だけが読み直しになる
     assert.deepEqual(await reader.read(fileA), [1]);
+    assert.equal(calls.collect, 3);
+    assert.deepEqual(await reader.read(fileB), [2]);
     assert.equal(calls.collect, 4);
+  });
+
+  it('渡された fileStat が古いだけなら、縮んだとみなさず読み直さない', async () => {
+    const file = await tmpFile();
+    await writeFile(file, line({ kind: 'keep', n: 1 }));
+    const old = await stat(file);
+    await appendFile(file, line({ kind: 'keep', n: 2 }));
+    const { reader, calls } = makeReader();
+    assert.deepEqual(await reader.read(file), [1, 2]);
+    assert.deepEqual(await reader.read(file, old), [1, 2]);
+    assert.equal(calls.prefilter, 2);
   });
 
   it('clear() で次回は先頭から読み直す', async () => {

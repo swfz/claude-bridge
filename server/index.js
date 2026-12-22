@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { SessionManager, ReadonlySessionManager } from './session.js';
 import { resolveResumeCwd, isValidProjectDir } from './resume-cwd.js';
 import { Storage, DATA_DIR } from './storage.js';
+import { openScanStore } from './scan-store.js';
 import {
   findClaudeSessions,
   listClaudeSessions,
@@ -2788,12 +2789,16 @@ function broadcast(data) {
   }
 }
 
+// JSONL の走査結果とマージ済み PR の状態を再起動後も使い回す（開けなければメモリだけで動く）
+const scanStore = openScanStore(join(DATA_DIR, 'scan-cache.db'));
+
 // 前回のタブを開き直してから接続を受ける（途中の session_list でクライアントのアクティブタブがずれないように）
 restoreOpenTabs().then(() => {
   server.listen(PORT, () => {
     console.log(`Claude Bridge server listening on http://localhost:${PORT}`);
     // 活動パネル（草・カレンダー）の集計を裏で温める。起動は待たせず、失敗してもログだけ（要求時にまた走査する）
     setImmediate(() => {
+      scanStore?.prune();
       const startedAt = Date.now();
       warmActivityCache()
         .then(({ fileCount, scannedFiles }) => {
