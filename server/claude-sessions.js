@@ -39,7 +39,7 @@ function extractFirstUserMessage(lines) {
 
 // ~/.claude/projects/ 以下の JSONL をファイル情報だけ集める（中身は読まない）。
 // dir はテストから差し替えられるようにしている。
-function collectSessionFiles(dir) {
+export function collectSessionFiles(dir) {
   let projectDirs;
   try {
     projectDirs = readdirSync(dir);

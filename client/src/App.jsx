@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useWebSocket } from './hooks/useWebSocket.js';
 import { useGlobalKeys } from './hooks/useGlobalKeys.js';
 import SessionTabs from './components/SessionTabs.jsx';
+import SessionSearchDialog from './components/SessionSearchDialog.jsx';
 import TerminalView from './components/TerminalView.jsx';
 import ChatView from './components/ChatView.jsx';
 import ReviewDraftPanel from './components/ReviewDraftPanel.jsx';
@@ -173,6 +174,19 @@ export default function App() {
   // 最後に要求した週。週送りを連打したとき、古い週の応答で上書きしないために使う
   const calendarRequestRef = useRef(null);
   // ホーム画面の操作エラー（tmux 再開の失敗など）。チャット欄には出せないのでバナーで見せる
+  // 会話の中身の検索結果 {query, sessions, total, indexing, error?}
+  const [sessionSearch, setSessionSearch] = useState(null);
+  const sessionSearchQueryRef = useRef('');
+  // 会話の検索のモーダル。query は閉じても残し、次に開いたときに選択済みで出す
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const openSearch = useCallback((query) => {
+    if (query?.trim()) setSearchQuery(query);
+    setSearchOpen(true);
+  }, []);
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  // 選んでいる検索結果の前後のやり取り {key, groups, error?}
+  const [searchContext, setSearchContext] = useState(null);
   const [homeError, setHomeError] = useState(null);
   // ホーム画面への情報（worktree が消えていたので元リポジトリで再開した、など）。エラーではない
   const [homeNotice, setHomeNotice] = useState(null);
@@ -769,6 +783,15 @@ export default function App() {
   }, [on]);
 
   useEffect(() => {
+    return on('session_search', (msg) => {
+      // 打ち直した後に届いた古い語の結果は捨てる
+      if (msg.query === sessionSearchQueryRef.current) setSessionSearch(msg);
+    });
+  }, [on]);
+
+  useEffect(() => on('search_context', setSearchContext), [on]);
+
+  useEffect(() => {
     return on('activity_calendar', (msg) => {
       if (msg.fromMs !== calendarRequestRef.current) return;
       setCalendar({ fromMs: msg.fromMs, toMs: msg.toMs, slotMs: msg.slotMs, sessions: msg.sessions || [] });
@@ -1139,6 +1162,21 @@ export default function App() {
       }
       send({ type: 'get_session_recent', sessionId, projectDir });
     },
+    [send],
+  );
+
+  const searchSessions = useCallback(
+    (query, withHeadless) => {
+      sessionSearchQueryRef.current = query;
+      if (!send({ type: 'search_sessions', query, includeHeadless: withHeadless })) {
+        setSessionSearch({ query, sessions: [], total: 0, indexing: null, error: 'サーバーと切断中です' });
+      }
+    },
+    [send],
+  );
+
+  const requestSearchContext = useCallback(
+    (key, query, messageIds) => send({ type: 'get_search_context', key, query, messageIds }),
     [send],
   );
 
@@ -1734,6 +1772,7 @@ export default function App() {
     onSelectTab: handleSwitchSession,
     onHome: goHome,
     onToggleShareMode: handleToggleShareMode,
+    onSearch: () => openSearch(),
   });
 
   // ディレクトリ色。サイドバーのグループ色（表示順で --cal-N を回す）と同じものをホーム・トップバーでも使う。
@@ -2358,6 +2397,7 @@ export default function App() {
                     onRequestSessionInsight={requestSessionInsight}
                     recentExchanges={recentExchanges}
                     onRequestRecentExchanges={requestRecentExchanges}
+                    onOpenSearch={openSearch}
                     error={homeError}
                     onDismissError={() => setHomeError(null)}
                     notice={homeNotice}
@@ -2496,6 +2536,27 @@ export default function App() {
             </div>
           </div>
         </div>
+
+        {searchOpen && (
+          <SessionSearchDialog
+            query={searchQuery}
+            onChangeQuery={setSearchQuery}
+            onClose={closeSearch}
+            result={sessionSearch}
+            includeHeadless={includeHeadless}
+            sensitive={sensitiveSessions}
+            shareMode={shareMode}
+            dirColorOf={dirColorOfCwd}
+            connected={connected}
+            onSearch={searchSessions}
+            context={searchContext}
+            onRequestContext={requestSearchContext}
+            onOpen={(claudeSessionId) => {
+              closeSearch();
+              openSessionById(claudeSessionId);
+            }}
+          />
+        )}
 
         {showNewSession && (
           <NewSessionDialog

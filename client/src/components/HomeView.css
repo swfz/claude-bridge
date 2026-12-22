@@ -679,13 +679,13 @@
 /* ホーム検索ボックス（タイトル・依頼・パス・ブランチを横断で絞り込む） */
 .home-search-box {
   position: relative;
-  width: 220px;
+  width: 260px;
 }
 
 .home-search {
   width: 100%;
   font-size: 12px;
-  padding: 6px 24px 6px 8px;
+  padding: 6px 48px 6px 8px;
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--bg-primary);
@@ -705,7 +705,7 @@
 .home-search-clear {
   position: absolute;
   top: 50%;
-  right: 4px;
+  right: 28px;
   transform: translateY(-50%);
   background: transparent;
   border: none;
@@ -717,6 +717,26 @@
 }
 
 .home-search-clear:hover {
+  color: var(--text-primary);
+}
+
+.home-search-content {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  padding: 3px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.home-search-content:hover {
+  background: var(--bg-surface);
   color: var(--text-primary);
 }
 
