@@ -1664,7 +1664,7 @@ export default function App() {
     handleSwitchSessionRef.current = handleSwitchSession;
   }, [handleSwitchSession]);
 
-  // 画面全体のキー操作（Ctrl+D/U の半画面スクロール、Alt+Shift+J/K・Alt+数字 のタブ移動）。
+  // 画面全体のキー操作（Ctrl+D/U の半画面スクロール、Alt+Shift+J/K・Ctrl+./,・Alt+数字 のタブ移動）。
   // タブの並びと絞り込みはサイドバー（SessionTabs）と同じにする（隠しているタブへ飛ばないように）
   const flatOrderedSessions = useMemo(() => applyTabOrder(sessions, tabOrder), [sessions, tabOrder]);
   // グループ分け（既定はプロジェクトで自動、D&D で手動の割り当てに上書き）。表示順＝グループ順に並べ直した列。

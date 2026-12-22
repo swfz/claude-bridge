@@ -74,6 +74,25 @@ test('メッセージピック中にタブを切り替えるとピックを解�
   await expect(page.locator('.msg-line-mode')).toHaveCount(0);
 });
 
+test('Ctrl+. / Ctrl+, で次・前のタブへ移る（送信欄にフォーカスがあっても効き、文字は入らない）', async ({ page }) => {
+  await setup(page);
+  await openTab(page, A);
+  await page.locator('.input-textarea').focus();
+
+  await page.keyboard.press('Control+.');
+  await expect(page.locator('.chat-message.assistant', { hasText: 'B の応答' })).toBeVisible();
+  await expect(page.locator('.input-textarea')).toHaveValue('');
+
+  await page.locator('.input-textarea').focus();
+  await page.keyboard.press('Control+,');
+  await expect(page.locator('.chat-message.assistant', { hasText: 'A の応答' })).toBeVisible();
+  await expect(page.locator('.input-textarea')).toHaveValue('');
+
+  // 先頭のタブから前へ戻るとホーム（0 番目）
+  await page.keyboard.press('Control+,');
+  await expect(page.locator('.home-view')).toBeVisible();
+});
+
 test('Review パネルの下書きはタブを切り替えても別セッションに持ち越さない', async ({ page }) => {
   const { saves } = await setup(page);
   await openTab(page, A);
