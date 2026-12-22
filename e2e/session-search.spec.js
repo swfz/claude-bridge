@@ -113,6 +113,10 @@ test('結果を選ぶと前後のやり取りが出て、Enter でそのセッ�
   // 右に当たった発言と前後が出る。結果や選択が変わってもモーダルの大きさは変わらない
   const context = page.locator('.session-search-context');
   await expect(context.locator('.session-search-message.hit mark').first()).toHaveText('の');
+  // 当たった部分は、左の一覧でも右の本文でも下地の色で分かる
+  for (const mark of [rows.locator('mark').first(), context.locator('mark').first()]) {
+    await expect(mark).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  }
   const firstText = await context.innerText();
   await page.keyboard.press('ArrowDown');
   await expect(selected).toHaveAttribute('data-session', ids[1]);

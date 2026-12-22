@@ -220,9 +220,9 @@
 
 /* 当たった語。色に別の意味を持たせないよう、文字の濃さと太さだけで示す */
 .session-search mark {
-  background: none;
+  background: var(--match-bg);
   color: var(--text-primary);
-  font-weight: 700;
+  border-radius: 2px;
 }
 
 .session-search-id {

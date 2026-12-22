@@ -30,6 +30,7 @@ body,
   --input-bg: #16213e;
   --success: #4caf50;
   --warning: #ff9800;
+  --match-bg: #6b5d00; /* 検索語に当たった部分の下地 */
   --danger: #e5534b;
   /* レート制限バーの空き部分。--border だとヘッダー背景と同化して見えない */
   --meter-track: #454b78;
@@ -73,6 +74,7 @@ body.light-mode {
   --input-bg: #ffffff;
   --success: #1a7f37;
   --warning: #9a6700;
+  --match-bg: #fff08a; /* 検索語に当たった部分の下地 */
   --danger: #cf222e;
   --meter-track: #d1d9e0;
   --heat-0: #ebedf0;
