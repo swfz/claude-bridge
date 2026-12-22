@@ -78,6 +78,7 @@ const HINT_SETS = {
 // どの画面でも使える共通のキー（末尾に足す）
 const GLOBAL_HINTS = [
   ['Alt+Shift+J K', '次・前のタブ'],
+  ['Ctrl+, .', '前・次のタブ'],
   ['Alt+1-9 / 0', 'n 番目のタブ / ホーム'],
   ['Ctrl+D U', '半画面スクロール'],
   ['Alt+I', '送信欄へ'],

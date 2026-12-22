@@ -68,9 +68,15 @@ export function halfPageScrollKey(e) {
   return null;
 }
 
-// セッションタブの移動。Alt+Shift+J / K で次・前、Alt+1〜9 で n 番目のタブ、Alt+0 でホーム。
+// セッションタブの移動。Alt+Shift+J / K か Ctrl+. / Ctrl+, で次・前、Alt+1〜9 で n 番目のタブ、Alt+0 でホーム。
+// Ctrl のみで Cmd は対象外（Mac の Cmd+, はブラウザの設定を開くキー）。
 // { type: 'next' } | { type: 'prev' } | { type: 'index', n } | null
 export function tabNavKey(e) {
+  if (e?.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+    if (e.code === 'Period' || e.key === '.') return { type: 'next' };
+    if (e.code === 'Comma' || e.key === ',') return { type: 'prev' };
+    return null;
+  }
   if (!e || !e.altKey || e.ctrlKey || e.metaKey) return null;
   if (e.shiftKey) {
     if (e.code === 'KeyJ' || (e.key || '').toLowerCase() === 'j') return { type: 'next' };

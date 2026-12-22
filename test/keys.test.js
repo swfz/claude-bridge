@@ -253,3 +253,31 @@ describe('keys: tabNavKey の code / key それぞれでの判定', () => {
     assert.equal(tabNavKey({ code: 'KeyX', altKey: true }), null);
   });
 });
+
+describe('keys: tabNavKey（Ctrl+. / Ctrl+,）', () => {
+  const ctrl = (code, key, extra = {}) => ev({ code, key, ctrlKey: true, altKey: false, ...extra });
+  it('Ctrl+. で次、Ctrl+, で前', () => {
+    assert.deepEqual(tabNavKey(ctrl('Period', '.')), { type: 'next' });
+    assert.deepEqual(tabNavKey(ctrl('Comma', ',')), { type: 'prev' });
+  });
+  it('IME 経由で key が Process でも code で、code が取れなくても key で拾う', () => {
+    assert.deepEqual(tabNavKey(ctrl('Period', 'Process')), { type: 'next' });
+    assert.deepEqual(tabNavKey(ctrl('Comma', 'Process')), { type: 'prev' });
+    assert.deepEqual(tabNavKey(ctrl('', '.')), { type: 'next' });
+    assert.deepEqual(tabNavKey(ctrl('', ',')), { type: 'prev' });
+  });
+  it('Ctrl なし・Shift / Alt / Cmd 併用・他のキー・null は null', () => {
+    for (const [code, key] of [
+      ['Period', '.'],
+      ['Comma', ','],
+    ]) {
+      assert.equal(tabNavKey(ev({ code, key })), null);
+      for (const mod of ['shiftKey', 'altKey', 'metaKey']) {
+        assert.equal(tabNavKey(ctrl(code, key, { [mod]: true })), null);
+      }
+      assert.equal(tabNavKey(ev({ code, key, metaKey: true })), null);
+    }
+    assert.equal(tabNavKey(ctrl('KeyX', 'x')), null);
+    assert.equal(tabNavKey(null), null);
+  });
+});
