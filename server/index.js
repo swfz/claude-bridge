@@ -52,6 +52,7 @@ import {
 } from './tmux-session.js';
 import { enrichPanesWithSessionMeta, readStatusByPid } from './claude-session-meta.js';
 import { listRunningSessions } from './running-sessions.js';
+import { createSessionOpener } from './open-session.js';
 import {
   loadOpenTabs,
   planRestore,
@@ -535,6 +536,8 @@ let paneSnapshot = [];
 // 起動時に動いていなかったもの（ホームの「まとめて tmux で再開」の対象）
 let pendingTabs = [];
 let resumingPending = false;
+// 一括再開が起こしている最中・順番待ちの claudeSessionId（別の経路で 2 本目を立てないため）
+let resumingPendingIds = new Set();
 // 起動時の復元に失敗したときの前回のタブ。保存時に足し、次の起動で復元できるよう残す
 let unrestoredTabs = [];
 
@@ -1011,6 +1014,7 @@ async function resumePendingTabs(ids) {
   try {
     const want = new Set(ids);
     const targets = pendingTabs.filter((t) => want.size === 0 || want.has(t.claudeSessionId));
+    resumingPendingIds = new Set(targets.map((t) => t.claudeSessionId));
     // 押すまでの間に手で resume 済みのものは起こさない（claude を 2 本立てない）
     const { panes, running } = await readLiveClaude();
     const split = splitPending(targets, panes, running);
@@ -1045,6 +1049,7 @@ async function resumePendingTabs(ids) {
     errors.push(e.message);
   } finally {
     resumingPending = false;
+    resumingPendingIds = new Set();
     broadcastRestorableTabs();
     if (notices.length) broadcast({ type: 'home_notice', message: notices.join(' / ') });
     const parts = [];
@@ -1371,6 +1376,95 @@ const forkParentOpener = createForkParentOpener({
   },
   notifyError: (message) => broadcast({ type: 'home_error', message }),
   log: (message) => console.error(message),
+});
+
+// 起動していないセッションを tmux 側で起こす。PTY 直起動（resume_session）と違い
+// ブリッジを落としても生き残り、ターミナルからも操作できる。
+// window ができた時点でタブを開き、claude の起動を確かめるまで status を 'starting' にする
+// （シェルの準備待ちに数秒かかるため）。起動後は refreshStatuses が pid を
+// バックフィルしてステータスファイルの値（idle 等）に置き換える。
+// tmux の `new-window -c` は存在しないディレクトリだと黙ってホームに落ちるので、
+// cwd は resolveResumeCwd で確かめてから渡す（worktree が消えていれば元リポジトリへ）。
+// errorInChat: チャットから呼んだとき。タブを開く前の失敗もチャットに出す（home_error はホームにしか出ない）
+// onOpened: window ができてタブを開いた直後に呼ぶ
+async function resumeInTmuxTab(ws, msg, { errorInChat = false, onOpened } = {}) {
+  let resumedSession = null;
+  const refuse = (message) => {
+    if (errorInChat) sendTo(ws, { type: 'error', message });
+    sendTo(ws, { type: 'home_error', message });
+  };
+  // /branch の分岐元を裏で tmux に起こしている最中なら、もう 1 本立てない（そちらのタブが開く）
+  if (forkParentOpener.isOpening(msg.claudeSessionId)) {
+    refuse('分岐元のセッションを tmux で再開している最中です');
+    return;
+  }
+  // 一括再開は対象を最初に決めて 1 件ずつ起こすので、順番待ちのものもここでは起こさない
+  if (resumingPendingIds.has(msg.claudeSessionId)) {
+    refuse('このセッションは「まとめて再開」で tmux に再開している最中です');
+    return;
+  }
+  try {
+    let cwd = msg.cwd;
+    if (cwd) {
+      const resolvedCwd = await resolveResumeCwd({
+        cwd,
+        claudeSessionId: msg.claudeSessionId,
+        projectDir: msg.projectDir,
+      });
+      cwd = resolvedCwd.cwd;
+      if (resolvedCwd.relocated) {
+        console.log(`resume_in_tmux: worktree が消えているので ${resolvedCwd.originalCwd} → ${cwd} で再開`);
+        sendTo(ws, { type: 'home_notice', message: relocatedNotice(resolvedCwd) });
+      }
+    }
+    await resumeInTmuxWindow({
+      claudeSessionId: msg.claudeSessionId,
+      cwd,
+      onWindowCreated: (pane) => {
+        resumedSession = attachTmuxPaneAsSession(ws, {
+          paneId: pane.paneId,
+          name: msg.name || pane.windowName,
+          userNamed: msg.userNamed === true,
+          cwd,
+          target: pane.target,
+          // claude はシェル経由で起動するので pid はまだ分からない
+          claudePid: null,
+          claudeSessionId: msg.claudeSessionId,
+          status: 'starting',
+        });
+        onOpened?.();
+      },
+    });
+  } catch (e) {
+    console.error('resume_in_tmux failed:', e.message);
+    const message = `tmux で再開できませんでした: ${e.message}`;
+    // タブを開いた後の失敗はタブ側（状態ドットとチャット）で見せる
+    if (resumedSession && resumedSession.claudePid == null) {
+      resumedSession.status = 'failed';
+      broadcastSessionList();
+      sendTo(ws, { type: 'error', message });
+    } else if (errorInChat) {
+      sendTo(ws, { type: 'error', message });
+    }
+    sendTo(ws, { type: 'home_error', message });
+  }
+}
+
+// tmux タブを外す（ペインと中のプロセスには触らない）
+function detachTmuxTab(id) {
+  jsonlWatcher.stopWatching(id);
+  tmuxSessionManager.detachSession(id);
+  lastChoicePrompts.delete(id);
+  forgetBtwOverlay(id);
+  forgetSessionDrift(id);
+  broadcastSessionList();
+}
+
+const openSessionById = createSessionOpener({
+  listSessions: () => allSessions(),
+  listRunning: () => listRunningSessions({ metaOnly: true }),
+  findSessions: (id) => findClaudeSessions(id),
+  closeTab: (tab) => detachTmuxTab(tab.id),
 });
 
 function openForkParentTab(bridgeId, forkedFromId, from) {
@@ -2276,60 +2370,32 @@ wss.on('connection', (ws) => {
       }
 
       case 'resume_in_tmux': {
-        // 起動していないセッションを tmux 側で起こす。PTY 直起動（resume_session）と違い
-        // ブリッジを落としても生き残り、ターミナルからも操作できる。
-        // window ができた時点でタブを開き、claude の起動を確かめるまで status を 'starting' にする
-        // （シェルの準備待ちに数秒かかるため）。起動後は refreshStatuses が pid を
-        // バックフィルしてステータスファイルの値（idle 等）に置き換える。
-        // tmux の `new-window -c` は存在しないディレクトリだと黙ってホームに落ちるので、
-        // cwd は resolveResumeCwd で確かめてから渡す（worktree が消えていれば元リポジトリへ）。
-        let resumedSession = null;
-        // /branch の分岐元を裏で tmux に起こしている最中なら、もう 1 本立てない（そちらのタブが開く）
-        if (forkParentOpener.isOpening(msg.claudeSessionId)) {
-          sendTo(ws, { type: 'home_error', message: '分岐元のセッションを tmux で再開している最中です' });
-          break;
-        }
-        try {
-          let cwd = msg.cwd;
-          if (cwd) {
-            const resolvedCwd = await resolveResumeCwd({
-              cwd,
-              claudeSessionId: msg.claudeSessionId,
-              projectDir: msg.projectDir,
-            });
-            cwd = resolvedCwd.cwd;
-            if (resolvedCwd.relocated) {
-              console.log(`resume_in_tmux: worktree が消えているので ${resolvedCwd.originalCwd} → ${cwd} で再開`);
-              sendTo(ws, { type: 'home_notice', message: relocatedNotice(resolvedCwd) });
-            }
-          }
-          await resumeInTmuxWindow({
-            claudeSessionId: msg.claudeSessionId,
-            cwd,
-            onWindowCreated: (pane) => {
-              resumedSession = attachTmuxPaneAsSession(ws, {
-                paneId: pane.paneId,
-                name: msg.name || pane.windowName,
-                cwd,
-                target: pane.target,
-                // claude はシェル経由で起動するので pid はまだ分からない
-                claudePid: null,
-                claudeSessionId: msg.claudeSessionId,
-                status: 'starting',
-              });
-            },
-          });
-        } catch (e) {
-          console.error('resume_in_tmux failed:', e.message);
-          const message = `tmux で再開できませんでした: ${e.message}`;
-          // タブを開いた後の失敗はタブ側（状態ドットとチャット）で見せる
-          if (resumedSession && resumedSession.claudePid == null) {
-            resumedSession.status = 'failed';
-            broadcastSessionList();
+        await resumeInTmuxTab(ws, msg);
+        break;
+      }
+
+      case 'open_session_by_id': {
+        // 本文中の session ID のクリック。失敗は今見ているチャットとホームの両方に出す
+        await openSessionById(msg.claudeSessionId, {
+          activate: (tab) => sendTo(ws, { type: 'session_opened', bridgeSessionId: tab.id }),
+          attach: (r, { name, userNamed }) =>
+            attachTmuxPaneAsSession(ws, {
+              paneId: r.paneId,
+              name,
+              userNamed,
+              cwd: r.cwd,
+              target: r.tmuxTarget,
+              claudePid: r.pid,
+              claudeSessionId: r.sessionId,
+              status: r.status,
+              waitingFor: r.waitingFor,
+            }),
+          resume: (target, { onOpened }) => resumeInTmuxTab(ws, target, { errorInChat: true, onOpened }),
+          notify: (message) => {
             sendTo(ws, { type: 'error', message });
-          }
-          sendTo(ws, { type: 'home_error', message });
-        }
+            sendTo(ws, { type: 'home_error', message });
+          },
+        });
         break;
       }
 
@@ -2347,12 +2413,7 @@ wss.on('connection', (ws) => {
       }
 
       case 'detach_tmux_pane': {
-        jsonlWatcher.stopWatching(msg.sessionId);
-        tmuxSessionManager.detachSession(msg.sessionId);
-        lastChoicePrompts.delete(msg.sessionId);
-        forgetBtwOverlay(msg.sessionId);
-        forgetSessionDrift(msg.sessionId);
-        broadcastSessionList();
+        detachTmuxTab(msg.sessionId);
         break;
       }
 

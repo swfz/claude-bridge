@@ -16,7 +16,7 @@ import SubagentDrawer from './components/SubagentDrawer.jsx';
 import ShellOutputDrawer from './components/ShellOutputDrawer.jsx';
 import DiffDrawer from './components/DiffDrawer.jsx';
 import DiffPip from './components/DiffPip.jsx';
-import { DiffJumpContext } from './components/DiffJumpContext.js';
+import ChatLinkProvider from './components/ChatLinkProvider.jsx';
 import {
   DIFF_SCOPE_STORAGE_KEY,
   isDiffCommand,
@@ -1524,6 +1524,21 @@ export default function App() {
     [updateSessionMessages],
   );
 
+  // 本文中の session ID のクリック。開いているタブへ移るか tmux で起こすかはサーバーが決め、session_opened で切り替わる。
+  // 失敗はチャットに出るので、前面のドロワー（Refs のピン・サブエージェントの会話）の中から押したときも見えるよう閉じる
+  const openSessionById = useCallback(
+    (claudeSessionId) => {
+      setHomeError(null);
+      setHomeNotice(null);
+      setShowRefDrawer(false);
+      setSubagentDrawer(null);
+      if (!send({ type: 'open_session_by_id', claudeSessionId })) {
+        notifySendFailure('サーバーと切断中のためセッションを開けませんでした。');
+      }
+    },
+    [send, notifySendFailure],
+  );
+
   const handleSendToReadonly = useCallback(
     (text) => {
       const t = (text || '').trim();
@@ -2227,7 +2242,7 @@ export default function App() {
     : 0;
 
   return (
-    <DiffJumpContext.Provider value={jumpToDiffLine}>
+    <ChatLinkProvider onJumpToDiff={jumpToDiffLine} onOpenSession={openSessionById}>
       <div className="app">
         <TopBar
           connected={connected}
@@ -2641,6 +2656,6 @@ export default function App() {
           />
         )}
       </div>
-    </DiffJumpContext.Provider>
+    </ChatLinkProvider>
   );
 }

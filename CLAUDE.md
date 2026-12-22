@@ -61,7 +61,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 実装の詳細（実測した Claude Code の挙動、そうしている理由、WS メッセージの形、localStorage のキー）は `docs/` に機能ごとに分けてある。**下の一覧のファイルを変更・調査する前に、対応するドキュメントを必ず読む**（理由を知らずに直すと、過去に直した不具合が戻る）。複数の行に当たるときは全部読む。
 
 - **[docs/server-core.md](docs/server-core.md)** -- PTY / tmux への接続と送信、JSONL の読み取りと監視、新規作成・再開、保存、起動中一覧
-  - server: `index.js` `session.js` `tmux-session.js` `vim-mode.js` `jsonl-watcher.js` `jsonl-utils.js` `jsonl-incremental.js` `claude-sessions.js` `claude-session-meta.js` `session-summary.js` `new-session.js` `resume-cwd.js` `storage.js` `running-sessions.js`
+  - server: `index.js` `session.js` `tmux-session.js` `vim-mode.js` `jsonl-watcher.js` `jsonl-utils.js` `jsonl-incremental.js` `claude-sessions.js` `claude-session-meta.js` `session-summary.js` `new-session.js` `resume-cwd.js` `open-session.js` `storage.js` `running-sessions.js`
   - client: `NewSessionDialog` `utils/recentDirs.js`
 - **[docs/session-lifecycle.md](docs/session-lifecycle.md)** -- 再起動後の復元、`/branch`・`/clear` への追従、サイドバーの Fork（親子関係を持たせた新規セッション）、閲覧タブ → tmux タブの置き換え
   - server: `open-tabs.js` `fork-parent.js` `tab-replace.js` `child-name.js` `child-session.js` `pane-restore.js`
@@ -74,7 +74,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
   - client: `TaskStrip` `SubagentDrawer` `ShellOutputDrawer`
 - **[docs/chat.md](docs/chat.md)** -- チャット本文、作業中の表示、入力欄、ファイル添付、スラッシュコマンド補完
   - server: `attachments.js` `slash-commands.js`
-  - client: `App` `ChatView` `FilePreview` `WorkingIndicator` `InputBar` `ArtifactStrip` `hooks/useStickToBottom.js` `utils/toolLines.js` `utils/working.js`
+  - client: `App` `ChatView` `FilePreview` `WorkingIndicator` `InputBar` `ArtifactStrip` `SessionIdLink` `ChatLinkProvider` `hooks/useStickToBottom.js` `utils/toolLines.js` `utils/working.js` `utils/sessionIdRef.js` `utils/remarkSessionIds.js` `utils/remarkInlineRefs.js`
 - **[docs/sidebar-topbar.md](docs/sidebar-topbar.md)** -- サイドバーのタブとグループ、トップバー、使用量メーター、statusLine tee
   - server: `tab-title.js` `rate-limits.js` `scripts/statusline/`
   - client: `SessionTabs` `TopBar` `UsageMeter` `SessionIdCopy` `utils/tabGroups.js` `utils/tabOrder.js` `utils/contextUsage.js`
