@@ -9,6 +9,9 @@ import { fileURLToPath } from 'url';
 import { SessionManager, ReadonlySessionManager } from './session.js';
 import { resolveResumeCwd, isValidProjectDir } from './resume-cwd.js';
 import { Storage, DATA_DIR } from './storage.js';
+import { isCrossOrigin } from './origin.js';
+import { openScanStore } from './scan-store.js';
+import { createSearchIndex } from './search-index.js';
 import {
   findClaudeSessions,
   listClaudeSessions,
@@ -101,7 +104,11 @@ import {
 const PORT = process.env.PORT || 3000;
 const app = express();
 const server = createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  verifyClient: ({ req }) => !isCrossOrigin(req.headers),
+});
 
 // ローカルファイルプレビュー用エンドポイント
 // /preview?path=/home/user/file.html
@@ -2243,6 +2250,35 @@ wss.on('connection', (ws) => {
         break;
       }
 
+      case 'search_sessions': {
+        // ホームの「会話の中身を検索」。索引を作っている途中なら、入っている分の結果に進み具合を添えて返す
+        // query は受け取ったまま返す（クライアントが今の検索語の応答かを見分けるのに使う）
+        const query = typeof msg.query === 'string' ? msg.query : '';
+        const reply = (payload) => ws.send(JSON.stringify({ type: 'session_search', query, ...payload }));
+        if (!searchIndex) {
+          reply({ sessions: [], total: 0, indexing: null, error: '検索の索引を開けませんでした' });
+          break;
+        }
+        searchIndex
+          .refreshAndSearch(query, { includeHeadless: msg.includeHeadless === true })
+          .then(reply)
+          .catch((err) =>
+            reply({ sessions: [], total: 0, indexing: null, error: `検索に失敗しました: ${err.message}` }),
+          );
+        break;
+      }
+
+      case 'get_search_context': {
+        // 検索結果で選んでいるセッションの、当たった発言の前後のやり取り。key はそのまま返す（応答の突き合わせ用）
+        const reply = (payload) => ws.send(JSON.stringify({ type: 'search_context', key: msg.key, ...payload }));
+        try {
+          reply({ groups: searchIndex ? searchIndex.context(msg.query, msg.messageIds) : [] });
+        } catch (err) {
+          reply({ groups: [], error: `前後のやり取りを読めませんでした: ${err.message}` });
+        }
+        break;
+      }
+
       case 'list_activity_heatmap': {
         // ホーム画面の草。初回は JSONL を全走査するので数秒かかるが、
         // 以降はファイル単位キャッシュの差分だけ読む（activity-heatmap.js）。
@@ -2788,12 +2824,24 @@ function broadcast(data) {
   }
 }
 
+// JSONL の走査結果とマージ済み PR の状態を再起動後も使い回す（開けなければメモリだけで動く）
+const scanStore = openScanStore(join(DATA_DIR, 'scan-cache.db'));
+
+// 会話の全文検索の索引。開けなくても検索以外は動かす
+let searchIndex = null;
+try {
+  searchIndex = createSearchIndex(join(DATA_DIR, 'search.db'));
+} catch (err) {
+  console.error('[search-index] search.db を開けません（消せば作り直します）:', err?.message || err);
+}
+
 // 前回のタブを開き直してから接続を受ける（途中の session_list でクライアントのアクティブタブがずれないように）
 restoreOpenTabs().then(() => {
   server.listen(PORT, () => {
     console.log(`Claude Bridge server listening on http://localhost:${PORT}`);
     // 活動パネル（草・カレンダー）の集計を裏で温める。起動は待たせず、失敗してもログだけ（要求時にまた走査する）
     setImmediate(() => {
+      scanStore?.prune();
       const startedAt = Date.now();
       warmActivityCache()
         .then(({ fileCount, scannedFiles }) => {
@@ -2803,7 +2851,9 @@ restoreOpenTabs().then(() => {
         })
         .catch((err) => console.error('[activity-heatmap] warm-up failed:', err?.message || err))
         .then(() => getAnalytics())
-        .catch((err) => console.error('[analytics] warm-up failed:', err?.message || err));
+        .catch((err) => console.error('[analytics] warm-up failed:', err?.message || err))
+        .then(() => searchIndex?.refresh())
+        .catch((err) => console.error('[search-index] warm-up failed:', err?.message || err));
     });
   });
 });

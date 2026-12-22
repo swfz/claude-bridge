@@ -1,5 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { halfPageScrollKey, tabNavKey, isFocusInputShortcut, isShareModeShortcut } from '../utils/keys.js';
+import {
+  halfPageScrollKey,
+  tabNavKey,
+  isFocusInputShortcut,
+  isSearchShortcut,
+  isShareModeShortcut,
+} from '../utils/keys.js';
 import { isBlockingDrawerOpen } from '../utils/drawers.js';
 
 // テキスト入力中か（Ctrl+D/U はエディタ操作と衝突するので入力中は触らない）
@@ -27,12 +33,13 @@ function scrollContainer() {
  * - Alt+1〜9: n 番目のタブへ、Alt+0: ホームへ。入力欄にフォーカスがあっても効く
  * - Alt+I: 送信欄（`.input-textarea`）へフォーカス。ドロワー表示中は何もしない
  * - Alt+Shift+S: 共有モードの切り替え。入力欄にフォーカスがあっても効く
+ * - Ctrl+Shift+F: 会話の検索（モーダル）を開く。入力欄にフォーカスがあっても効く。ドロワー表示中は何もしない
  *
  * `tabs` はサイドバーと同じ並び・同じ絞り込み（共有モードで隠しているものを含めない）で渡す。
  */
-export function useGlobalKeys({ tabs, activeId, onSelectTab, onHome, onToggleShareMode }) {
+export function useGlobalKeys({ tabs, activeId, onSelectTab, onHome, onToggleShareMode, onSearch }) {
   const ref = useRef(null);
-  ref.current = { tabs, activeId, onSelectTab, onHome, onToggleShareMode };
+  ref.current = { tabs, activeId, onSelectTab, onHome, onToggleShareMode, onSearch };
 
   useEffect(() => {
     const handler = (e) => {
@@ -43,6 +50,14 @@ export function useGlobalKeys({ tabs, activeId, onSelectTab, onHome, onToggleSha
         // 押し続けたときのキーリピートで切り替えを繰り返さない（オフで止まり得る）
         if (e.repeat || !ref.current.onToggleShareMode) return;
         ref.current.onToggleShareMode();
+        return;
+      }
+
+      if (isSearchShortcut(e)) {
+        e.preventDefault();
+        // ドロワーの指摘を書いている途中で前面を奪わない
+        if (e.repeat || isBlockingDrawerOpen()) return;
+        ref.current.onSearch?.();
         return;
       }
 

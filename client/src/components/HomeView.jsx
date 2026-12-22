@@ -5,6 +5,7 @@ import {
   TbListDetails,
   TbLock,
   TbLockOpen,
+  TbMessageSearch,
   TbPlugConnected,
   TbPlugConnectedX,
   TbPower,
@@ -34,6 +35,7 @@ import {
 import { parseCwd } from '../utils/cwdLabel.js';
 import { filterBySearch, collectProjects, filterByProject, rankProjects } from '../utils/sessionSearch.js';
 import { openSessionTarget } from '../utils/openSession.js';
+import { isEnterKey } from '../utils/keys.js';
 import ActivityPanel from './ActivityPanel.jsx';
 import SessionDetailDrawer from './SessionDetailDrawer.jsx';
 import HomeArtifactChips from './HomeArtifactChips.jsx';
@@ -234,6 +236,7 @@ export default function HomeView({
   onRequestSessionInsight,
   recentExchanges,
   onRequestRecentExchanges,
+  onOpenSearch,
   error,
   onDismissError,
   notice,
@@ -381,15 +384,28 @@ export default function HomeView({
             <input
               type="search"
               className="home-search"
-              placeholder="検索（タイトル・依頼・パス・ブランチ）"
+              placeholder="絞り込み（Enter で会話を検索）"
+              title="入力するとタイトル・依頼・パス・ブランチで一覧を絞り込み、Enter で過去の会話の中身を検索します"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                // 変換の確定の Enter では開かない
+                if (isEnterKey(e.nativeEvent) && searchQuery.trim()) onOpenSearch(searchQuery);
+              }}
             />
             {searchQuery && (
               <button className="home-search-clear" onClick={() => setSearchQuery('')} title="検索をクリア">
                 ×
               </button>
             )}
+            <button
+              className="home-search-content"
+              onClick={() => onOpenSearch(searchQuery)}
+              aria-label="会話の中身を検索"
+              title="会話の中身を検索（どの画面からでも Ctrl+Shift+F）"
+            >
+              <TbMessageSearch />
+            </button>
           </div>
           {starredCount > 0 && (
             <span className="home-count starred-count" title="Star を付けたセッション">

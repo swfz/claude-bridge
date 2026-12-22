@@ -87,3 +87,24 @@ export function tabNavKey(e) {
   if (m) return { type: 'index', n: Number(m[1]) };
   return null;
 }
+
+// Ctrl+Shift+F（macOS は Cmd も）: 会話の検索を開く。配列や Caps Lock に左右されないよう物理キーでも見る
+export function isSearchShortcut(e) {
+  if (!e || !(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return false;
+  return e.code === 'KeyF' || e.key?.toLowerCase() === 'f';
+}
+
+// 検索結果の選択の移動。Ctrl+Shift+J / K か ↓ / ↑ → 1 / -1、それ以外は 0。
+// 変換中の矢印は候補の選択なので拾わない
+export function searchMoveDelta(e) {
+  if (!e || e.isComposing || e.altKey) return 0;
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
+    const key = e.key?.toLowerCase();
+    if (e.code === 'KeyJ' || key === 'j') return 1;
+    if (e.code === 'KeyK' || key === 'k') return -1;
+    return 0;
+  }
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return 0;
+  if (e.key === 'ArrowDown') return 1;
+  return e.key === 'ArrowUp' ? -1 : 0;
+}

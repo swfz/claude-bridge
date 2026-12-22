@@ -11,6 +11,8 @@ import {
   isFocusInputShortcut,
   isShareModeShortcut,
   isPickModeShortcut,
+  isSearchShortcut,
+  searchMoveDelta,
 } from '../client/src/utils/keys.js';
 
 const ev = (o) => ({ key: '', code: '', ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, ...o });
@@ -279,5 +281,49 @@ describe('keys: tabNavKey（Ctrl+. / Ctrl+,）', () => {
     }
     assert.equal(tabNavKey(ctrl('KeyX', 'x')), null);
     assert.equal(tabNavKey(null), null);
+  });
+});
+
+describe('isSearchShortcut', () => {
+  const press = (over) => ({
+    ctrlKey: true,
+    shiftKey: true,
+    altKey: false,
+    metaKey: false,
+    key: 'F',
+    code: 'KeyF',
+    ...over,
+  });
+  it('Ctrl+Shift+F と Cmd+Shift+F だけに当たる', () => {
+    assert.equal(isSearchShortcut(press()), true);
+    assert.equal(isSearchShortcut(press({ ctrlKey: false, metaKey: true })), true);
+    assert.equal(isSearchShortcut(press({ code: '', key: 'f' })), true);
+    assert.equal(isSearchShortcut(press({ shiftKey: false })), false);
+    assert.equal(isSearchShortcut(press({ altKey: true })), false);
+    assert.equal(isSearchShortcut(press({ ctrlKey: false })), false);
+    assert.equal(isSearchShortcut(press({ code: 'KeyG', key: 'G' })), false);
+    assert.equal(isSearchShortcut(null), false);
+  });
+});
+
+describe('searchMoveDelta', () => {
+  const chord = (o) => ev({ altKey: false, ctrlKey: true, shiftKey: true, ...o });
+  it('Ctrl+Shift+J / K で下・上（Cmd も。code が取れなければ key で見る）', () => {
+    assert.equal(searchMoveDelta(chord({ code: 'KeyJ', key: 'J' })), 1);
+    assert.equal(searchMoveDelta(chord({ code: 'KeyK', key: 'K' })), -1);
+    assert.equal(searchMoveDelta(chord({ key: 'j', ctrlKey: false, metaKey: true })), 1);
+    assert.equal(searchMoveDelta(chord({ key: 'K' })), -1);
+  });
+  it('修飾なしの矢印でも動く', () => {
+    assert.equal(searchMoveDelta(ev({ key: 'ArrowDown' })), 1);
+    assert.equal(searchMoveDelta(ev({ key: 'ArrowUp' })), -1);
+  });
+  it('文字の入力・範囲選択・変換中・他の組み合わせは拾わない', () => {
+    assert.equal(searchMoveDelta(ev({ key: 'j', code: 'KeyJ' })), 0);
+    assert.equal(searchMoveDelta(ev({ key: 'ArrowDown', shiftKey: true })), 0);
+    assert.equal(searchMoveDelta(ev({ key: 'ArrowDown', isComposing: true })), 0);
+    assert.equal(searchMoveDelta(chord({ key: 'J', code: 'KeyJ', altKey: true })), 0);
+    assert.equal(searchMoveDelta(chord({ key: 'F', code: 'KeyF' })), 0);
+    assert.equal(searchMoveDelta(null), 0);
   });
 });

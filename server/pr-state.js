@@ -1,9 +1,11 @@
 import * as childProcess from 'child_process';
 import { promisify } from 'util';
+import { getScanStore } from './scan-store.js';
 
 // ホームの「やり残し判定」で、セッションが作った PR がマージされたかを gh で確かめる。
 // gh pr view は 1 回 0.4 秒ほどかかり、ホームの初回表示では数十件が一斉に来るので、
 // 結果をプロセス内にキャッシュし、同時実行の本数を絞る。
+// もう変わらない merged は scan-store.js にも残し、再起動後に聞き直さない（closed は reopen され得るので残さない）。
 // gh のアカウントが合わず読めない PR などは 'unknown' になる（判定側は完了に倒す）。
 
 const PR_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
@@ -36,8 +38,15 @@ export function isPrUrl(url) {
   return typeof url === 'string' && PR_URL_RE.test(url);
 }
 
+// saved: {get(url), put(url, state), clear()} は再起動をまたぐ保存先（merged だけを渡す）。
 // run(url) は 'merged' / 'open' / 'closed' を返す（それ以外の値・例外は 'unknown' 扱い）
-export function createPrStateReader({ run = defaultRun, ttlMs = 5 * 60 * 1000, concurrency = 4, now = Date.now } = {}) {
+export function createPrStateReader({
+  run = defaultRun,
+  ttlMs = 5 * 60 * 1000,
+  concurrency = 4,
+  now = Date.now,
+  saved = null,
+} = {}) {
   // url -> { state, at, promise }。state は取得中は undefined
   const cache = new Map();
   let active = 0;
@@ -79,21 +88,34 @@ export function createPrStateReader({ run = defaultRun, ttlMs = 5 * 60 * 1000, c
       if (hit.state === undefined) return hit.promise;
       if (TERMINAL.has(hit.state) || now() - hit.at < ttlMs) return hit.promise;
     }
+    if (saved?.get(url) === 'merged') return Promise.resolve('merged');
     if (cache.size >= CACHE_MAX) cache.clear();
     const entry = { state: undefined, at: 0, promise: null };
     entry.promise = fetchState(url).then((state) => {
       entry.state = state;
       entry.at = now();
+      if (state === 'merged') saved?.put(url, state);
       return state;
     });
     cache.set(url, entry);
     return entry.promise;
   };
 
-  return { get, clear: () => cache.clear() };
+  const clear = () => {
+    cache.clear();
+    saved?.clear();
+  };
+
+  return { get, clear };
 }
 
-const defaultReader = createPrStateReader();
+const defaultReader = createPrStateReader({
+  saved: {
+    get: (url) => getScanStore()?.getPrState(url),
+    put: (url, state) => getScanStore()?.putPrState(url, state),
+    clear: () => getScanStore()?.clearPrStates(),
+  },
+});
 
 export function getPrState(url) {
   return defaultReader.get(url);

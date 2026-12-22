@@ -7,6 +7,11 @@ import './ShortcutHints.css';
 // ローカル state で、カンペのために App まで持ち上げると各コンポーネントに手が入るため。
 // 見るのは「その目印になる要素があるか」だけで、中身は読まない。
 const HINT_SETS = {
+  homeSearch: [
+    ['Ctrl+Shift+J K / ↓↑', '結果を選ぶ'],
+    ['Enter', 'tmux で開く'],
+    ['Esc', '閉じる'],
+  ],
   diffInput: [
     ['Ctrl+Enter', '確定'],
     ['Ctrl+Shift+Enter', '一括送信'],
@@ -82,10 +87,12 @@ const GLOBAL_HINTS = [
   ['Alt+1-9 / 0', 'n 番目のタブ / ホーム'],
   ['Ctrl+D U', '半画面スクロール'],
   ['Alt+I', '送信欄へ'],
+  ['Ctrl+Shift+F', '会話を検索'],
   ['Alt+Shift+S', '共有モード'],
 ];
 
 function detectMode() {
+  if (document.querySelector('.session-search')) return { key: 'homeSearch', hints: HINT_SETS.homeSearch };
   if (document.querySelector('.home-view, .analytics-view')) return { key: 'home', hints: GLOBAL_HINTS };
 
   const active = document.activeElement;

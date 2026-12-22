@@ -7,6 +7,7 @@ import { lstat, mkdir, readFile, stat, writeFile } from 'fs/promises';
 import { randomUUID } from 'crypto';
 import { extname, isAbsolute, join } from 'path';
 import { SESSIONS_DIR } from './claude-session-meta.js';
+import { isCrossOrigin } from './origin.js';
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 export const UPLOAD_HEADER = 'x-bridge-upload';
@@ -24,7 +25,6 @@ export class AttachmentError extends Error {
 
 // CSRF 対策。別オリジンのページからの form 送信・単純リクエストを弾く:
 // 独自ヘッダはプリフライト無しでは付けられず、application/octet-stream も単純リクエストの型ではない。
-// Origin は固定値で照合しない（server.listen はホスト未指定で、localhost 以外の名前でも来る）。
 // 問題なければ null、あれば {status, error}
 export function checkUploadRequest(headers = {}) {
   if (headers[UPLOAD_HEADER] !== '1') return { status: 403, error: 'missing upload header' };
@@ -34,16 +34,7 @@ export function checkUploadRequest(headers = {}) {
     .toLowerCase();
   if (type !== 'application/octet-stream')
     return { status: 415, error: 'content-type must be application/octet-stream' };
-  const origin = headers.origin;
-  if (origin) {
-    let host = null;
-    try {
-      host = new URL(origin).host;
-    } catch {
-      // "null"（サンドボックスの iframe 等）や壊れた値
-    }
-    if (!host || host !== headers.host) return { status: 403, error: 'origin mismatch' };
-  }
+  if (isCrossOrigin(headers)) return { status: 403, error: 'origin mismatch' };
   return null;
 }
 
