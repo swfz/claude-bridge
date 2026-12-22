@@ -2,7 +2,7 @@ import { afterEach, describe, it } from 'vitest';
 import assert from 'node:assert';
 import { once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
-import { isCrossOrigin } from '../server/origin.js';
+import { isAllowedHost, isCrossOrigin } from '../server/origin.js';
 
 describe('isCrossOrigin', () => {
   const host = 'localhost:3000';
@@ -19,6 +19,24 @@ describe('isCrossOrigin', () => {
       assert.equal(isCrossOrigin({ host, origin }), true, origin);
     }
     assert.equal(isCrossOrigin({ origin: 'http://localhost:3000' }), true);
+  });
+});
+
+describe('isAllowedHost', () => {
+  it('localhost と IP アドレスを通す（ポートは問わない）', () => {
+    for (const host of ['localhost:3000', 'LOCALHOST', '127.0.0.1:3000', '[::1]:3000', '192.168.0.5:5173']) {
+      assert.equal(isAllowedHost(host), true, host);
+    }
+  });
+
+  it('ほかの名前・紛らわしい名前・無い Host は断る', () => {
+    const bad = ['evil.example:3000', 'localhost.evil.example', '127.0.0.1.evil.example', 'mybox', '', undefined];
+    for (const host of bad) assert.equal(isAllowedHost(host, '127.0.0.1'), false, String(host));
+  });
+
+  it('待ち受けに指定した名前は通す', () => {
+    assert.equal(isAllowedHost('mybox:3000', 'MyBox'), true);
+    assert.equal(isAllowedHost('other:3000', 'MyBox'), false);
   });
 });
 
