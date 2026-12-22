@@ -9,6 +9,7 @@ import { fileURLToPath } from 'url';
 import { SessionManager, ReadonlySessionManager } from './session.js';
 import { resolveResumeCwd, isValidProjectDir } from './resume-cwd.js';
 import { Storage, DATA_DIR } from './storage.js';
+import { isCrossOrigin } from './origin.js';
 import { openScanStore } from './scan-store.js';
 import { createSearchIndex } from './search-index.js';
 import {
@@ -103,7 +104,11 @@ import {
 const PORT = process.env.PORT || 3000;
 const app = express();
 const server = createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({
+  server,
+  path: '/ws',
+  verifyClient: ({ req }) => !isCrossOrigin(req.headers),
+});
 
 // ローカルファイルプレビュー用エンドポイント
 // /preview?path=/home/user/file.html

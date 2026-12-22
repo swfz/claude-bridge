@@ -61,7 +61,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 実装の詳細（実測した Claude Code の挙動、そうしている理由、WS メッセージの形、localStorage のキー）は `docs/` に機能ごとに分けてある。**下の一覧のファイルを変更・調査する前に、対応するドキュメントを必ず読む**（理由を知らずに直すと、過去に直した不具合が戻る）。複数の行に当たるときは全部読む。
 
 - **[docs/server-core.md](docs/server-core.md)** -- PTY / tmux への接続と送信、JSONL の読み取りと監視、新規作成・再開、保存、起動中一覧
-  - server: `index.js` `session.js` `tmux-session.js` `vim-mode.js` `jsonl-watcher.js` `jsonl-utils.js` `jsonl-incremental.js` `session-scan.js` `scan-store.js` `claude-sessions.js` `claude-session-meta.js` `session-summary.js` `new-session.js` `resume-cwd.js` `open-session.js` `storage.js` `running-sessions.js`
+  - server: `index.js` `session.js` `tmux-session.js` `vim-mode.js` `jsonl-watcher.js` `jsonl-utils.js` `jsonl-incremental.js` `session-scan.js` `scan-store.js` `claude-sessions.js` `claude-session-meta.js` `session-summary.js` `new-session.js` `resume-cwd.js` `open-session.js` `origin.js` `storage.js` `running-sessions.js`
   - client: `NewSessionDialog` `utils/recentDirs.js`
 - **[docs/session-lifecycle.md](docs/session-lifecycle.md)** -- 再起動後の復元、`/branch`・`/clear` への追従、サイドバーの Fork（親子関係を持たせた新規セッション）、閲覧タブ → tmux タブの置き換え
   - server: `open-tabs.js` `fork-parent.js` `tab-replace.js` `child-name.js` `child-session.js` `pane-restore.js`
@@ -116,7 +116,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 - `escapeForShell()` でテキストをシングルクォートエスケープ
 - 選択肢プロンプトへ送るキーは `choice-keys.js` のホワイトリストのみ（数字1桁と `Enter` / `Escape` / `Tab` / `BTab` / `Space` / 矢印）。tmux では数字を `-l` でリテラル送信し、それ以外はキー名として渡す
 - 自由入力のテキストは `sanitizeChoiceText()` で改行を空白に潰して 2000 文字に切る（改行がそのまま届くと Enter＝確定として解釈されるため）。tmux へはさらに `escapeForShell()` を通す
-- WebSocket 認証はなし（ローカル前提）
+- WebSocket 認証はなし（ローカル前提）。ただし別のサイトを開いたブラウザからの接続は、`origin.js` の `isCrossOrigin()`（Origin と Host の照合）で断る。添付のアップロードも同じ判定
 - inbox: `appendInbox()` の sessionId は `/^[\w-]+$/` で検証（パストラバーサル対策）。ファイルは `0600`。**平文保存のため機微情報を送らない**
 - フック登録（`setup:hooks`）は `~/.claude/settings.json` を**既存設定を壊さずマージ**（claude-bridge 由来は marker で除去して再追加）
 
