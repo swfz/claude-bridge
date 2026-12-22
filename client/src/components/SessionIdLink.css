@@ -1,0 +1,19 @@
+/* 本文中の session ID。リンクと同じ作法（リンク色・下線なし・hover で下線） */
+.session-id-link {
+  font-family: 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 0.9em;
+  color: var(--accent-secondary);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.session-id-link:hover,
+.session-id-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* インラインコードの中では周りの文字の大きさに合わせる */
+.inline-code .session-id-link {
+  font-size: inherit;
+}

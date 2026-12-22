@@ -13,6 +13,15 @@
 - `InputBar.jsx` -- 送信欄。書きかけは `key={draftKey}` の remount をまたぐようモジュールレベルの `drafts` Map（添付の Map と一緒に `utils/inputDrafts.js`）に置く。**スラッシュコマンド補完**は `slashCommands` prop の候補を入力欄の直上にドロップダウンで出す。表示条件は `text` が `/^\/[A-Za-z0-9_:-]*$/`（先頭 `/` の 1 トークン目を打っている間）で、前方一致が 0 件なら部分一致にフォールバックし 50 件で打ち切る。表示中は ArrowUp/Down で選択、Tab/Enter で `/name ` に確定（**Enter は送信しない**）、Escape で畳む（次の入力で復帰）。`onSendEscape` が渡されたときだけ送信ボタンの左に `Esc` ボタンを出す（TUI で開いてしまったモーダルを閉じる用。**補完を畳む Escape キー操作とは別物**）。`notice` が渡されたときは送信ボタンの横に `.input-notice` の小さな注意（「未接続 · tmux で再開」のように短い言葉＋操作。帯にはしない。詳しい説明は `.input-notice-text` の title）を出す（**閲覧タブで tmux に繋がっていないと送信が inbox 止まりになり届かない**ことを送信前に知らせる。判定は `utils/runningSessions.js` の `readonlyDeliveryState()` で、起動中一覧の突合により `tmux`＝「tmux ペインに接続」ボタン／`running`＝tmux 外で起動中／`stopped`＝「tmux で再開」ボタン。起動中一覧のポーリングは閲覧タブを見ている間も回す）。**添付**（「ファイル添付」の節）はクリップのボタン（`.input-attach`）・ドラッグ&ドロップ・貼り付けの 3 つから受け、選んだ時点でアップロードしてチップ（`.input-attachments`）に出す。添付の一覧は `drafts` と同じ理由でモジュールレベルの Map（キーは draftKey）に置き、アップロード中にタブを切り替えても完了を書き込めるよう `useSyncExternalStore` で購読する。整形・判定は `utils/attachments.js` の純粋関数
 - `ArtifactStrip.jsx` -- そのセッションで `Artifact` ツールが公開した claude.ai のページ（アーティファクト）のリンク一覧。チャット右上に件数付きのアイコン 1 つだけを sticky で重ね（高さ 0 の置き場にして本文を押し下げない）、クリックで URL ごとの一覧を開く（再デプロイは `×N`）。**データ源は JSONL の user レコードの `toolUseResult`**（publish 成功時だけ `{url, path, title}` を持つオブジェクト。失敗時は文字列＋`is_error`、`read`/`list` は `url` を持たない）。`jsonl-utils.js` の `extractArtifactPublish()` が判定し、`parseHistoryLines()` と `JsonlWatcher` が `role: 'artifact'` のメッセージ（`url`/`title`/`path`）として本文と同じ列に流す。`ChatMessage` はこの role を「Artifact を公開 <リンク>」の枠の無い 1 行で描き、一覧は `utils/artifacts.js` の `collectArtifacts()`（URL で重複排除・最終 publish が先頭）が messages から作る。**`.chat-message` は `<div key>` でラップされていて flex item ではない**ので中央寄せは `align-self` ではなく `width: fit-content; margin: 0 auto`（既存の `.chat-message.system` の `align-self` は効いていない）。**ホーム画面のカード／行にも同じリンクを出す**（`HomeArtifactChips.jsx`）。こちらのデータ源はチャットのメッセージ列ではなく summary の `artifacts`（`server/session-artifacts.js`）で、URL ごとのまとめは `utils/artifacts.js` から切り出した `groupArtifactPublishes()` を共用する
 
+### 本文中の session ID
+
+本文（人の指示・Claude の応答・ピン一覧・サブエージェントの会話）に書かれた session ID（UUID）を押すと、そのセッションを tmux で開く。開き方の判断はサーバー（`docs/server-core.md` の `open-session.js`）。
+
+- **拾う書き方**（`utils/sessionIdRef.js`）: 地の文の UUID（`utils/remarkSessionIds.js` がインラインコードのノードに切り出し、`data-session-id` を付ける）と、インラインコードの中身全体が UUID か `claude --resume <UUID>`（`-r`）のもの。パス・URL・`<UUID>.jsonl` の一部、コードブロック・リンクの中は拾わない。先頭 8 文字だけの短い ID は git のハッシュ等と見分けられないので拾わない
+- **セッションでない UUID もリンクになる**（既知の限界）。描画のたびに JSONL を探すのは重く、後から見た目が変わるのも避けたいので、押したときに調べて「見つかりません」をチャットに出す
+- `SessionIdLink` は `button` ではなく `span role="button"`。button の中の文字はドラッグで選択できず、ID をコピーできなくなるため。文字を選択している間のクリックでは開かない
+- 押す口は `ChatLinkProvider`（`path:行` の `DiffJumpContext` と一緒に渡す）の context。ChatMessage は memo なので props を増やさない
+
 ### ファイル添付
 
 入力欄から画像・バイナリを添付して送る仕組み。新しい WS メッセージは作らず、ファイルをサーバーに保存してそのパスを本文に足し、既存の送信経路（PTY / tmux は `input`、閲覧タブは `send_to_agent` → inbox）にそのまま流す。Claude は Read ツールで読む。

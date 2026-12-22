@@ -14,6 +14,8 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { remarkAlert } from 'remark-github-blockquote-alert';
 import { remarkFileLineRefs } from '../utils/remarkFileLineRefs.js';
+import { remarkSessionIds } from '../utils/remarkSessionIds.js';
+import { parseSessionIdCode } from '../utils/sessionIdRef.js';
 import { rehypeMarkBlockCode } from '../utils/rehypeMarkBlockCode.js';
 import { parseFileLineRef } from '../utils/fileLineRef.js';
 import { DiffJumpContext } from './DiffJumpContext.js';
@@ -28,6 +30,7 @@ import { LEAF_BLOCKS, blockForLine, collectSourceBlocks } from '../utils/sourceB
 import { rehypeSourceLine } from '../utils/rehypeSourceLine.js';
 import FilePreview from './FilePreview.jsx';
 import SessionIdCopy from './SessionIdCopy.jsx';
+import SessionIdLink from './SessionIdLink.jsx';
 import CodeBlock from './CodeBlock.jsx';
 import ArtifactStrip from './ArtifactStrip.jsx';
 import { humanSenderLabel } from '../utils/messageSender.js';
@@ -362,7 +365,8 @@ function preprocessFileUrls(text) {
 // チップ⇄プレーン表示がチラつく）。ハンドラは要素の型に混ぜず context で渡す。
 const MarkdownHandlersContext = createContext({ sessionCwd: null, onOpenPreview: null, onOpenFileReview: null });
 // remarkFileLineRefs は地の文の `path:行` をインラインコードに切り出す（gfm の自動リンクより後に置く。リンクは触らない）
-const REMARK_PLUGINS = [remarkGfm, remarkAlert, remarkFileLineRefs];
+// remarkSessionIds は session ID を同じように切り出す
+const REMARK_PLUGINS = [remarkGfm, remarkAlert, remarkFileLineRefs, remarkSessionIds];
 // 行ピック（#N.M）で「表示中のどのブロックがソースの何行目か」を引けるようにする
 // rehypeMarkBlockCode は言語の無いコードブロックをインラインコードと見分けるための印（中身をピルにしない）
 const REHYPE_PLUGINS = [rehypeSourceLine, rehypeMarkBlockCode];
@@ -385,6 +389,18 @@ function MdCode({ className, children, node, ...props }) {
   const isInline = !className;
   if (isInline) {
     const text = String(children).trim();
+    // session ID（インラインコード、または地の文から remarkSessionIds が切り出したもの）。クリックで tmux で開く
+    const sessionId = parseSessionIdCode(text);
+    if (sessionId) {
+      const { 'data-session-id': bareId, ...rest } = domProps;
+      const link = <SessionIdLink id={sessionId}>{text}</SessionIdLink>;
+      if (bareId) return link;
+      return (
+        <code className="inline-code" {...rest}>
+          {link}
+        </code>
+      );
+    }
     // `path:行`（インラインコード、または地の文から remarkFileLineRefs が切り出したもの = data-bare）。
     // 行の接尾辞を外してパスを解決し、行（範囲）を持たせたピルにする。クリックで差分のその行へ
     const bare = props['data-bare'] === 'true';
