@@ -9,7 +9,7 @@ import { fileURLToPath } from 'url';
 import { SessionManager, ReadonlySessionManager } from './session.js';
 import { resolveResumeCwd, isValidProjectDir } from './resume-cwd.js';
 import { Storage, DATA_DIR } from './storage.js';
-import { isCrossOrigin } from './origin.js';
+import { isAllowedHost, isCrossOrigin } from './origin.js';
 import { openScanStore } from './scan-store.js';
 import { createSearchIndex } from './search-index.js';
 import {
@@ -102,12 +102,18 @@ import {
 } from './attachments.js';
 
 const PORT = process.env.PORT || 3000;
+// 認証が無いので、既定では自分の PC からだけつながるようにする
+const HOST = process.env.CLAUDE_BRIDGE_HOST || '127.0.0.1';
 const app = express();
+app.use((req, res, next) => {
+  if (isAllowedHost(req.headers.host, HOST)) return next();
+  res.status(403).send('host not allowed');
+});
 const server = createServer(app);
 const wss = new WebSocketServer({
   server,
   path: '/ws',
-  verifyClient: ({ req }) => !isCrossOrigin(req.headers),
+  verifyClient: ({ req }) => isAllowedHost(req.headers.host, HOST) && !isCrossOrigin(req.headers),
 });
 
 // ローカルファイルプレビュー用エンドポイント
@@ -2837,7 +2843,7 @@ try {
 
 // 前回のタブを開き直してから接続を受ける（途中の session_list でクライアントのアクティブタブがずれないように）
 restoreOpenTabs().then(() => {
-  server.listen(PORT, () => {
+  server.listen(PORT, HOST, () => {
     console.log(`Claude Bridge server listening on http://localhost:${PORT}`);
     // 活動パネル（草・カレンダー）の集計を裏で温める。起動は待たせず、失敗してもログだけ（要求時にまた走査する）
     setImmediate(() => {

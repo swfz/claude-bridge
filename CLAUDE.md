@@ -41,6 +41,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 | 変数                               | 用途                                                                                                                                                         | 既定値                       | 使う場面                  |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- | ------------------------- |
 | `PORT`                             | サーバーの待ち受けポート（`server/index.js`）                                                                                                                | `3000`                       | 本番                      |
+| `CLAUDE_BRIDGE_HOST`               | サーバーの待ち受けアドレス。他の端末から使うときだけ `0.0.0.0` などにする（認証が無いので、つながる端末は全員セッションを操作できる）                        | `127.0.0.1`                  | 本番                      |
 | `E2E_PORT`                         | E2E 用 fixture サーバーのポート（`playwright.config.js`）。手元の 3199 が埋まっているとき逃がす                                                              | `3199`                       | E2E                       |
 | `CLAUDE_BRIDGE_DIR`                | ブリッジのデータディレクトリ（inbox・レビュー・ピン・レート制限・ヒートマップのキャッシュ・走査結果と検索の SQLite）。サーバー・フック・setup スクリプト共通 | `~/.claude-bridge`           | 本番 / テスト / E2E       |
 | `CLAUDE_BRIDGE_PROJECTS_DIR`       | Claude の JSONL の置き場（`CLAUDE_PROJECTS_DIR`）                                                                                                            | `~/.claude/projects`         | E2E（fixture に差し替え） |
@@ -116,7 +117,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 - `escapeForShell()` でテキストをシングルクォートエスケープ
 - 選択肢プロンプトへ送るキーは `choice-keys.js` のホワイトリストのみ（数字1桁と `Enter` / `Escape` / `Tab` / `BTab` / `Space` / 矢印）。tmux では数字を `-l` でリテラル送信し、それ以外はキー名として渡す
 - 自由入力のテキストは `sanitizeChoiceText()` で改行を空白に潰して 2000 文字に切る（改行がそのまま届くと Enter＝確定として解釈されるため）。tmux へはさらに `escapeForShell()` を通す
-- WebSocket 認証はなし（ローカル前提）。ただし別のサイトを開いたブラウザからの接続は、`origin.js` の `isCrossOrigin()`（Origin と Host の照合）で断る。添付のアップロードも同じ判定
+- WebSocket 認証はなし（ローカル前提）。ただし別のサイトを開いたブラウザからの接続は、`origin.js` の `isCrossOrigin()`（Origin と Host の照合）で断る。添付のアップロードも同じ判定。待ち受けは既定で `127.0.0.1` だけ。Host は `isAllowedHost()` で localhost・IP アドレス・`CLAUDE_BRIDGE_HOST` に限る（DNS リバインディング対策。HTTP と WebSocket の両方）
 - inbox: `appendInbox()` の sessionId は `/^[\w-]+$/` で検証（パストラバーサル対策）。ファイルは `0600`。**平文保存のため機微情報を送らない**
 - フック登録（`setup:hooks`）は `~/.claude/settings.json` を**既存設定を壊さずマージ**（claude-bridge 由来は marker で除去して再追加）
 
