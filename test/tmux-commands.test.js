@@ -164,7 +164,15 @@ describe('ensureInsertMode', () => {
     execCalls._mockStdout = NORMAL_SCREEN;
     const changed = await ensureInsertMode('%0', { vimEnabled: async () => true });
     assert.equal(changed, true);
-    assert.deepEqual([...execCalls], ['tmux capture-pane -t %0 -p', 'tmux send-keys -t %0 -l i']);
+    assert.deepEqual(
+      [...execCalls],
+      [
+        'tmux capture-pane -t %0 -p',
+        'tmux send-keys -t %0 -l i',
+        'tmux capture-pane -t %0 -p',
+        'tmux capture-pane -t %0 -p',
+      ],
+    );
   });
 
   it('does nothing in INSERT mode', async () => {
@@ -518,6 +526,60 @@ describe('TmuxSession: tmux に流す操作', () => {
         'tmux send-keys -t %4 Enter',
       ],
     );
+  });
+
+  it('更新のお知らせで -- INSERT -- が隠れていて `i` が打ち込まれたら、消してから本文を送る', async () => {
+    vimEnabled = true;
+    const screen = (body) =>
+      [RULE, `❯\u00a0${body}`, RULE, '  master | 0m | $0.0000', '  • updated to 2.1.356 · /changelog'].join('\n');
+    execCalls._mockStdout = screen('Try "fix typecheck errors"');
+    const got = [];
+    setTmuxDriftHandler((...args) => got.push(args));
+    const origPush = execCalls.push.bind(execCalls);
+    execCalls.push = (cmd) => {
+      const n = origPush(cmd);
+      if (cmd.endsWith('-l i')) execCalls._mockStdout = screen('i');
+      return n;
+    };
+    try {
+      await make().write('/foo\r');
+    } finally {
+      execCalls.push = origPush;
+      setTmuxDriftHandler(null);
+    }
+    assert.deepEqual(
+      [...execCalls],
+      [
+        'tmux capture-pane -t %4 -p',
+        'tmux send-keys -t %4 -l i',
+        'tmux capture-pane -t %4 -p',
+        'tmux send-keys -t %4 BSpace',
+        "tmux send-keys -t %4 -l '/foo'",
+        'tmux send-keys -t %4 Enter',
+      ],
+    );
+    assert.equal(got.length, 0);
+  });
+
+  it('本文に -- INSERT -- が写っていて描き直しが遅れても、読み直して打ち込まれた `i` を消す', async () => {
+    const screen = (body) =>
+      ['● -- INSERT -- の話', RULE, `❯ ${body}`, RULE, '  • updated to 2.1.356 · /changelog'].join('\n');
+    execCalls._mockStdout = screen('');
+    const origPush = execCalls.push.bind(execCalls);
+    let captures = 0;
+    execCalls.push = (cmd) => {
+      const n = origPush(cmd);
+      // 3 回目の読み取り（待って読み直した回）で初めて `i` が見える
+      if (cmd.includes('capture-pane') && ++captures === 3) execCalls._mockStdout = screen('i');
+      return n;
+    };
+    try {
+      await ensureInsertMode('%4', { vimEnabled: async () => true });
+    } finally {
+      execCalls.push = origPush;
+    }
+    assert.equal(captures, 3);
+    assert.equal(execCalls[execCalls.length - 1], 'tmux send-keys -t %4 BSpace');
   });
 
   it('write で `i` の後も INSERT にならなければ、ずれの受け取り先にセッションと画面を渡す', async () => {

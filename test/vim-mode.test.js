@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { isVimNormalMode, isVimEditorEnabled, clearVimEditorCache } from '../server/vim-mode.js';
+import { isVimNormalMode, isVimEditorEnabled, clearVimEditorCache, wasInsertKeyTyped } from '../server/vim-mode.js';
 
 const RULE = '─'.repeat(60);
 
@@ -76,6 +76,34 @@ describe('isVimNormalMode', () => {
   it('treats a missing screen as not NORMAL', () => {
     assert.equal(isVimNormalMode(undefined), false);
     assert.equal(isVimNormalMode(null), false);
+  });
+});
+
+describe('wasInsertKeyTyped', () => {
+  const s = (...body) => [RULE, ...body, RULE, '  master'].join('\n');
+
+  it('空欄（例文あり・なし）に i だけが入ったら打ち込まれている', () => {
+    assert.equal(wasInsertKeyTyped(s('❯ Try "fix typecheck errors"'), s('❯ i')), true);
+    assert.equal(wasInsertKeyTyped(s('❯ '), s('❯ i')), true);
+  });
+
+  it('下書きのどこかに i が 1 文字増えたら打ち込まれている（折り返しの変化は無視）', () => {
+    assert.equal(wasInsertKeyTyped(s('❯ hello'), s('❯ helloi')), true);
+    assert.equal(wasInsertKeyTyped(s('❯ hello'), s('❯ heillo')), true);
+    assert.equal(wasInsertKeyTyped(s('❯ abc def', '  ghi'), s('❯ abc', '  def ighi')), true);
+  });
+
+  it('入力欄が変わらなければ NORMAL だった（i が元からあっても）', () => {
+    assert.equal(wasInsertKeyTyped(s('❯ i'), s('❯ i')), false);
+    assert.equal(wasInsertKeyTyped(s('❯ hello'), s('❯ hello')), false);
+  });
+
+  it('別の変わり方や入力欄が見えないときは打ち込みとみなさない', () => {
+    assert.equal(wasInsertKeyTyped(s('❯ hello'), s('❯ hellox')), false);
+    assert.equal(wasInsertKeyTyped(s('❯ hello'), s('❯ helloix')), false);
+    assert.equal(wasInsertKeyTyped(s('❯ hello'), s('❯ jelloi')), false);
+    assert.equal(wasInsertKeyTyped('', s('❯ i')), false);
+    assert.equal(wasInsertKeyTyped(s('❯ '), null), false);
   });
 });
 
