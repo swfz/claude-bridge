@@ -17,6 +17,7 @@
 import { randomUUID } from 'crypto';
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile, chmod } from 'fs/promises';
 import { join } from 'path';
+import { hasInsertIndicator, hasUpdateNotice } from './vim-mode.js';
 
 export const DRIFT_CHECK_LABELS = {
   choice_prompt: '選択肢の画面',
@@ -146,9 +147,12 @@ export function checkChoiceKeyEffect({ keys, text, before, after, observedStatus
   };
 }
 
-/** vim の NORMAL から `i` を送った後の画面に `-- INSERT --` が出ていなければずれ */
+/**
+ * vim の NORMAL から `i` を送った後の画面に `-- INSERT --` が出ていなければずれ。
+ * 更新のお知らせがその行を一時的に置き換えているだけなら、ずれではない
+ */
 export function checkVimInsert(screen) {
-  if (String(screen ?? '').includes('-- INSERT --')) return null;
+  if (hasInsertIndicator(screen) || hasUpdateNotice(screen)) return null;
   return {
     check: 'vim_insert',
     signature: 'no-insert-after-i',

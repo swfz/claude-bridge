@@ -5,7 +5,7 @@ import { readStatusByPid } from './claude-session-meta.js';
 import { findLiveSessionsByPaneIds, mapPaneIdsToPids, readLivePids } from './running-sessions.js';
 import { cwdToProjectDir } from './jsonl-utils.js';
 import { assertValidChoiceKeys, sanitizeChoiceText, CHOICE_KEY_DELAY_MS } from './choice-keys.js';
-import { isVimEditorEnabled, isVimNormalMode } from './vim-mode.js';
+import { hasInsertIndicator, isVimEditorEnabled, isVimNormalMode, wasInsertKeyTyped } from './vim-mode.js';
 import { checkVimInsert } from './format-drift.js';
 import { parseBtwOverlay, createBtwEscapeGuard, closeBtwOverlayBeforeInput } from './btw-overlay.js';
 
@@ -97,15 +97,25 @@ const INSERT_MODE_DELAY_MS = 80;
 // `i` の後に -- INSERT -- が見えなかったとき、描き直しの遅れでないことを確かめるために待つ時間
 const INSERT_RECHECK_MS = 300;
 
-// `i` を送った後に -- INSERT -- が出たかを確かめ、出ていなければ onDrift に知らせる
-// （TUI の vim 表示が変わって判定がずれた目印。format-drift.js の vim_insert）
-async function verifyInsertMode(paneId, onDrift) {
+// `i` を送った後の画面を確かめる。
+// - `i` が文字として入力欄に入っていたら（表示が無いだけで実は INSERT だった）、BSpace で消す。
+//   消さないと本文が `i/command` のように化けて送られる
+// - -- INSERT -- が出ていなければ onDrift に知らせる（TUI の vim 表示が変わった目印。format-drift.js の vim_insert）
+async function verifyInsertMode(paneId, before, onDrift) {
   let screen = await capturePane(paneId);
-  if (!checkVimInsert(screen)) return;
-  await delay(INSERT_RECHECK_MS);
-  screen = await capturePane(paneId);
+  let typed = wasInsertKeyTyped(before, screen);
+  if (!typed && !hasInsertIndicator(screen)) {
+    await delay(INSERT_RECHECK_MS);
+    screen = await capturePane(paneId);
+    typed = wasInsertKeyTyped(before, screen);
+  }
+  if (typed) {
+    await execAsync(`tmux send-keys -t ${paneId} BSpace`);
+    await delay(INSERT_MODE_DELAY_MS);
+    console.log(`tmux ${paneId}: 入力欄は INSERT だったので、打ち込まれた i を消しました`);
+  }
   const drift = checkVimInsert(screen);
-  if (drift) onDrift(drift, screen);
+  if (drift) onDrift?.(drift, screen);
 }
 
 // screen を渡すと画面を読み直さずにそれで判定する（直前に読んだ画面を使い回すため）
@@ -120,12 +130,10 @@ export async function ensureInsertMode(
     if (!isVimNormalMode(screen)) return false;
     await execAsync(`tmux send-keys -t ${paneId} -l i`);
     await delay(INSERT_MODE_DELAY_MS);
-    console.log(`tmux ${paneId}: vim NORMAL モードだったので INSERT に戻しました`);
-    if (onDrift) {
-      await verifyInsertMode(paneId, onDrift).catch((e) =>
-        console.error(`Failed to verify vim INSERT mode of pane ${paneId}:`, e.message),
-      );
-    }
+    console.log(`tmux ${paneId}: -- INSERT -- が見えないので i を送りました`);
+    await verifyInsertMode(paneId, screen, onDrift).catch((e) =>
+      console.error(`Failed to verify vim INSERT mode of pane ${paneId}:`, e.message),
+    );
     return true;
   } catch (e) {
     console.error(`Failed to check vim mode of pane ${paneId}:`, e.message);

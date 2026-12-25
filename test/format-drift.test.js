@@ -182,9 +182,19 @@ describe('isSingleSelectAnswer / checkChoiceKeyEffect', () => {
 
 describe('checkVimInsert', () => {
   it('-- INSERT -- が出ていればずれなし、出ていなければずれ', () => {
-    assert.equal(checkVimInsert('foo\n  -- INSERT -- ⏵⏵'), null);
+    const rule = '─'.repeat(40);
+    assert.equal(checkVimInsert([rule, '❯ ', rule, '  -- INSERT -- ⏵⏵'].join('\n')), null);
+    // 会話の本文に写っているだけなら出ていない
+    assert.equal(checkVimInsert(['-- INSERT --', rule, '❯ ', rule, '  ⏵⏵'].join('\n')).check, 'vim_insert');
     assert.equal(checkVimInsert('foo').check, 'vim_insert');
     assert.equal(checkVimInsert(null).check, 'vim_insert');
+  });
+
+  it('更新のお知らせがフッターに出ている間はずれにしない（会話の本文にあるだけならずれ）', () => {
+    const rule = '─'.repeat(40);
+    const notice = '  • updated to 2.1.356 · /changelog';
+    assert.equal(checkVimInsert([rule, '❯ i', rule, '  master', notice].join('\n')), null);
+    assert.equal(checkVimInsert([notice, rule, '❯ i', rule, '  master'].join('\n')).check, 'vim_insert');
   });
 });
 
