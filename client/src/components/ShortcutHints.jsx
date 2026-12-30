@@ -123,8 +123,10 @@ function detectMode() {
 
   // 通常のチャット。送信欄にフォーカスがあるときだけ Enter 系と / を足す
   const hasReviewPanel = Boolean(document.querySelector('.review-draft-panel'));
+  // Codex の会話は送り先が無いのでレビューできない
+  const canReview = !document.querySelector('.chat-view[data-review="off"]');
   const hints = [
-    ['Alt+R', 'メッセージを選んでレビュー'],
+    ...(canReview ? [['Alt+R', 'メッセージを選んでレビュー']] : []),
     ['Alt+J K', 'メッセージを選んで移動'],
   ];
   if (inSendBox) hints.push(['Enter', '送信 / Shift+Enter 改行']);
@@ -132,7 +134,7 @@ function detectMode() {
   if (inSendBox) hints.push(['/', 'スラッシュコマンド補完']);
   // 送信欄に既にフォーカスがあるなら「送信欄へ」は出さない（GLOBAL_HINTS はホーム等と共用のため個別に除く）
   hints.push(...GLOBAL_HINTS.filter(([key]) => key !== 'Alt+I' || !inSendBox));
-  return { key: `chat:${inSendBox ? 1 : 0}:${hasReviewPanel ? 1 : 0}`, hints };
+  return { key: `chat:${inSendBox ? 1 : 0}:${hasReviewPanel ? 1 : 0}:${canReview ? 1 : 0}`, hints };
 }
 
 export default function ShortcutHints() {
@@ -158,7 +160,7 @@ export default function ShortcutHints() {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['data-mode', 'class'],
+      attributeFilter: ['data-mode', 'data-review', 'class'],
     });
     document.addEventListener('focusin', schedule);
     document.addEventListener('focusout', schedule);

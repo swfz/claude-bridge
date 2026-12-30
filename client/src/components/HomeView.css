@@ -1017,6 +1017,10 @@
 }
 
 /* モデル名。全セッションに付くので、色は付けず小さな等幅の文字に留める */
+.home-row-agent {
+  margin-right: 6px;
+}
+
 .home-model {
   flex-shrink: 0;
   margin-left: 6px;
@@ -1031,6 +1035,14 @@
   display: flex;
   align-items: baseline;
   min-width: 0;
+  container-type: inline-size;
+}
+
+/* 列が狭いときはタイトルを優先する（モデル名は Ctx 列のツールチップにも出る） */
+@container (max-width: 120px) {
+  .home-row-name .home-model {
+    display: none;
+  }
 }
 
 .home-row-name-text {

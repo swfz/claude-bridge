@@ -40,13 +40,16 @@ function sanitizeTab(e) {
   if (e.type !== 'tmux' && e.type !== 'readonly') return null;
   if (!ID_RE.test(e.claudeSessionId || '')) return null;
   const cwd = str(e.cwd);
+  // Codex の会話を読む閲覧タブ。Claude の JSONL の置き場は持たない
+  const codex = e.type === 'readonly' && e.agent === 'codex';
   return {
     type: e.type,
     id: ID_RE.test(e.id || '') ? e.id : null,
     name: str(e.name, 300),
     cwd,
-    projectDir: projectDirOf(e, cwd),
+    projectDir: codex ? null : projectDirOf(e, cwd),
     claudeSessionId: e.claudeSessionId,
+    ...(codex ? { agent: 'codex' } : {}),
     ...userNamedOf(e),
   };
 }
@@ -143,6 +146,7 @@ export function tabsFromSessions(sessions) {
         projectDir: s.projectDir,
         claudeSessionId: s.claudeSessionId,
         userNamed: s.userNamed,
+        agent: s.agent,
       })),
     sanitizeTab,
   );

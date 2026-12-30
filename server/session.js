@@ -331,14 +331,16 @@ export class SessionManager {
 // 動いているセッションの会話を閲覧し、レビュー・inbox 経由の送信をするための入れ物。
 // PTY を持たないので write は no-op（送信は inbox 経由）。
 export class ReadonlySession {
-  constructor({ id, name, cwd, claudeSessionId, projectDir, userNamed }) {
+  constructor({ id, name, cwd, claudeSessionId, projectDir, userNamed, agent }) {
     this.id = id;
     this.name = name;
     // 人が付けた名前か（タブ名の定期更新で上書きしない。server/tab-title.js）
     this.userNamed = Boolean(userNamed);
     this.cwd = cwd;
+    // agent が 'codex' のときは Codex の会話 ID（server/codex-sessions.js。projectDir は無い）
     this.claudeSessionId = claudeSessionId;
     this.projectDir = projectDir;
+    this.agent = agent === 'codex' ? 'codex' : null;
     this.createdAt = new Date().toISOString();
     this.type = 'readonly';
   }
@@ -362,6 +364,7 @@ export class ReadonlySession {
       projectDir: this.projectDir,
       createdAt: this.createdAt,
       ...(this.userNamed ? { userNamed: true } : {}),
+      ...(this.agent ? { agent: this.agent } : {}),
       alive: true,
       type: 'readonly',
     };
@@ -374,7 +377,7 @@ export class ReadonlySessionManager {
   }
 
   // id は再起動後の復元（open-tabs.js）で前回のブリッジ ID を引き継ぐときだけ渡す
-  create({ id: requestedId, name, cwd, claudeSessionId, projectDir, userNamed }) {
+  create({ id: requestedId, name, cwd, claudeSessionId, projectDir, userNamed, agent }) {
     const id = requestedId && !this.sessions.has(requestedId) ? requestedId : randomUUID().slice(0, 8);
     const session = new ReadonlySession({
       id,
@@ -383,6 +386,7 @@ export class ReadonlySessionManager {
       claudeSessionId,
       projectDir,
       userNamed,
+      agent,
     });
     this.sessions.set(id, session);
     return session;

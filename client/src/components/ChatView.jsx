@@ -494,6 +494,7 @@ export function MarkdownContent({ content, sessionCwd, onOpenPreview, onOpenFile
 // 5 秒ごとのポーリング（subagent_tasks 等）で App が再描画されても本文を作り直さないよう memo する。
 // 親から渡す props は App 側で useCallback / state の参照を保っている前提
 export const ChatMessage = memo(function ChatMessage({
+  agentName = 'Claude',
   message,
   sessionCwd,
   onAddAnchoredReview,
@@ -834,7 +835,7 @@ export const ChatMessage = memo(function ChatMessage({
             <TbUser className="chat-role-icon" aria-label="You" />
           )
         ) : (
-          <TbSparkles className="chat-role-icon" aria-label="Claude" />
+          <TbSparkles className="chat-role-icon" aria-label={agentName} />
         )}
         <span className="chat-time">{new Date(message.timestamp).toLocaleTimeString('ja-JP')}</span>
         {/* ピンは時刻のすぐ右。ピン済みは印として常に出し（押すと外せる）、未ピンはホバー時だけ出す */}
@@ -861,7 +862,7 @@ export const ChatMessage = memo(function ChatMessage({
           {!isHuman && onPreviewMarkdown && (
             <button
               className="btn-header-action"
-              onClick={() => onPreviewMarkdown(message.content, `Claude #${message.id}`)}
+              onClick={() => onPreviewMarkdown(message.content, `${agentName} #${message.id}`)}
               title="サイドパネルでプレビュー"
             >
               Preview
@@ -982,6 +983,7 @@ export const ChatMessage = memo(function ChatMessage({
 });
 
 export default function ChatView({
+  agentName = 'Claude',
   messages,
   sessionCwd,
   onAddAnchoredReview,
@@ -1059,12 +1061,12 @@ export default function ChatView({
       } else {
         quote = (msg.content || '').replace(/\s+/g, ' ').trim().slice(0, 80);
       }
-      if (!quote) quote = msg.role === 'human' ? humanSenderLabel(msg.sender) : 'Claude';
+      if (!quote) quote = msg.role === 'human' ? humanSenderLabel(msg.sender) : agentName;
       const anchor = { type: 'message', messageUuid: msg.uuid, quote };
       if (line != null) anchor.line = line;
       onPickMessageForReview({ anchor });
     },
-    [pickable, onPickMessageForReview, messageElOf],
+    [agentName, pickable, onPickMessageForReview, messageElOf],
   );
 
   // ピック中の Ctrl+D / Ctrl+U: 対象を半画面分先のメッセージ（2 段目なら行）へ飛ばす。
@@ -1221,7 +1223,12 @@ export default function ChatView({
   return (
     // タスク通知の行から開くハンドラ。ChatMessage（memo）の props に足さず Context で渡す
     <TaskNoticeContext.Provider value={onOpenTaskNotice || null}>
-      <div className="chat-view" ref={scrollRef} onScroll={onScroll}>
+      <div
+        className="chat-view"
+        data-review={onPickMessageForReview ? undefined : 'off'}
+        ref={scrollRef}
+        onScroll={onScroll}
+      >
         {shown.length > 0 && <ArtifactStrip artifacts={artifacts} />}
         {shown.length === 0 ? (
           <div className="chat-empty">Chat モード — Claude の出力がここに表示されます</div>
@@ -1249,6 +1256,7 @@ export default function ChatView({
             return (
               <div key={msg.id}>
                 <ChatMessage
+                  agentName={agentName}
                   message={msg}
                   sessionCwd={sessionCwd}
                   onAddAnchoredReview={onAddAnchoredReview}

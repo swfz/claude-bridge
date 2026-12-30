@@ -9,6 +9,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // そちらに繋いでしまうため、E2E_PORT で逃がせるようにしてある
 const PORT = Number(process.env.E2E_PORT) || 3199;
 const PROJECTS_DIR = join(__dirname, 'e2e', 'fixtures', 'projects');
+const CODEX_DIR = join(__dirname, 'e2e', 'fixtures', 'codex');
 const SESSIONS_DIR = join(__dirname, 'e2e', 'fixtures', 'sessions');
 // 実行中シェルの出力は本来 os.tmpdir() 配下に書かれるので、フィクスチャに向ける
 const SHELL_TASKS_DIR = join(__dirname, 'e2e', 'fixtures', 'shell-tasks');
@@ -26,6 +27,12 @@ for (const projectDir of readdirSync(PROJECTS_DIR)) {
   for (const file of readdirSync(join(PROJECTS_DIR, projectDir))) {
     if (file.endsWith('.jsonl')) utimesSync(join(PROJECTS_DIR, projectDir, file), now, now);
   }
+}
+
+// Codex の会話は Claude のセッションより少し古くする（一覧の先頭の行を開くテストが拾わないように）
+const hourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+for (const file of readdirSync(join(CODEX_DIR, 'sessions'), { recursive: true })) {
+  if (file.endsWith('.jsonl')) utimesSync(join(CODEX_DIR, 'sessions', file), hourAgo, hourAgo);
 }
 
 export default defineConfig({
@@ -63,6 +70,7 @@ export default defineConfig({
       CLAUDE_BRIDGE_PROJECTS_DIR: PROJECTS_DIR,
       CLAUDE_BRIDGE_SESSIONS_DIR: SESSIONS_DIR,
       CLAUDE_BRIDGE_DIR: BRIDGE_DIR,
+      CLAUDE_BRIDGE_CODEX_DIR: CODEX_DIR,
       CLAUDE_BRIDGE_SHELL_TASKS_ROOT: SHELL_TASKS_DIR,
       // PR のマージ状態を gh で取りに行かない（fixture の PR は実在しない）
       CLAUDE_BRIDGE_DISABLE_GH: '1',

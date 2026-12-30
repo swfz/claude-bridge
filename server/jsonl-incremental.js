@@ -5,10 +5,15 @@ import { getScanStore } from './scan-store.js';
 // start（バイト位置）以降の「改行で終わっている行」を、読み込みの塊ごとに {lines, end} で返す。
 // end は返した行までを読み終えた位置。末尾の書きかけ行（最後の改行より後ろ）は返さず、end にも含めない。
 // 位置を文字列長ではなくバイト数で数える必要があるので、encoding は付けず Buffer で受ける。
-export async function* readLineChunks(filePath, start) {
+export function readLineChunks(filePath, start) {
+  return splitLineChunks(createReadStream(filePath, { start }), start);
+}
+
+// 上の本体。Buffer を流すもの（展開した圧縮ログなど）なら何でも受ける（codex-files.js と共用）
+export async function* splitLineChunks(source, start = 0) {
   let end = start;
   let pending = Buffer.alloc(0);
-  for await (const chunk of createReadStream(filePath, { start })) {
+  for await (const chunk of source) {
     pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
     const lines = [];
     let index;

@@ -19,6 +19,13 @@ describe('ReadonlySession', () => {
     assert.ok(j.createdAt);
   });
 
+  it('Codex の会話だけ agent を持つ', () => {
+    const agentOf = (agent) => new ReadonlySession({ id: 'x', name: 'n', cwd: '/tmp', agent }).toJSON().agent;
+    assert.equal(agentOf('codex'), 'codex');
+    assert.equal(agentOf('other'), undefined);
+    assert.equal(agentOf(undefined), undefined);
+  });
+
   it('write/resize/kill are no-ops and never spawn a process', () => {
     const s = new ReadonlySession({
       id: 'x',

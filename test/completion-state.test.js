@@ -104,6 +104,14 @@ describe('classifyCompletion', () => {
   });
 });
 
+describe('Codex の会話', () => {
+  it('途中で止まったものだけ判定し、終わったものは判定しない', () => {
+    assert.equal(classifyCompletion({ agent: 'codex', turnState: 'interrupted' }), 'interrupted');
+    assert.equal(classifyCompletion({ agent: 'codex', turnState: 'ended', lastAssistantQuestion: true }), null);
+    assert.equal(classifyCompletion({ agent: 'codex', turnState: null }), null);
+  });
+});
+
 describe('PR のマージ状態', () => {
   const pr = (n, state) => ({ url: `https://github.com/o/r/pull/${n}`, state });
   const withPrs = (base, prs) => ({ ...base, pushed: true, prCount: prs.length, prs });

@@ -40,6 +40,7 @@ import ActivityPanel from './ActivityPanel.jsx';
 import SessionDetailDrawer from './SessionDetailDrawer.jsx';
 import HomeArtifactChips from './HomeArtifactChips.jsx';
 import SessionIdCopy from './SessionIdCopy.jsx';
+import AgentIcon from './AgentIcon.jsx';
 import RecentPeek from './RecentPeek.jsx';
 import { contextPercent, formatTokens, isUsageNotable, usageColor } from '../utils/contextUsage.js';
 import { groupArtifactPublishes } from '../utils/artifacts.js';
@@ -200,6 +201,7 @@ function ContextCell({ usage }) {
 // やり残し判定のバッジ。内訳（ターン終了・コミット済みか・未コミットのファイル・現状メモ）は tooltip
 function CompletionBadge({ session, running }) {
   const state = classifyCompletion(session, { running });
+  if (!state) return null;
   return (
     <span className={`home-completion ${state}`} title={completionTooltip(session, { running })}>
       {COMPLETION_STATES[state].label}
@@ -315,6 +317,7 @@ export default function HomeView({
 
   const openReadonly = (r) => {
     onOpenReadonly({
+      agent: r.agent,
       claudeSessionId: r.sessionId,
       name: tabName(r),
       cwd: r.cwd,
@@ -547,6 +550,7 @@ export default function HomeView({
 
                 <div className="home-card-name" title={label}>
                   <span className={`home-status home-status-${dotClass}`} title={dotTitle || 'unknown'} />
+                  <AgentIcon agent={r.agent} />
                   <span className="home-card-name-text">{label}</span>
                   <ModelLabel usage={r.contextUsage} className="home-model" />
                 </div>
@@ -718,6 +722,8 @@ export default function HomeView({
               const label = s.openTab?.name || tabName(s);
               const starredNow = isStarred(starred, s.sessionId);
               const snippet = s.lastUserMessage || s.firstUserMessage;
+              // Codex の会話は閲覧だけ（再開・詳細は Claude Code のセッションにしか無い）
+              const isCodex = s.agent === 'codex';
               // やり残し・途中で終了の行は、応答の代わりに Claude Code の離席要約（現状と次の一手）を出す
               const state = classifyCompletion(s);
               const away = AWAY_STATES.has(state) && s.awaySummary?.text;
@@ -734,6 +740,7 @@ export default function HomeView({
                   />
                   <PathLine cwd={s.cwd} branch={s.gitBranch} color={dirColorOf(s.cwd)} />
                   <span className="home-row-name" title={label}>
+                    <AgentIcon agent={s.agent} className="home-row-agent" />
                     <span className="home-row-name-text">{label}</span>
                     <ModelLabel usage={s.contextUsage} className="home-model" />
                   </span>
@@ -789,27 +796,31 @@ export default function HomeView({
                         閲覧
                       </button>
                     )}
-                    <button
-                      className="home-action primary"
-                      onClick={() => resumeInTmux(s)}
-                      title="tmux に新しい window を作って claude --resume で起こす。ブリッジを落としても生き残り、ターミナルからも操作できる"
-                    >
-                      tmux で再開
-                    </button>
-                    <button
-                      className="home-action"
-                      onClick={() => openDetail(s)}
-                      title="指示ごとのトークン・コミット・PR"
-                    >
-                      詳細
-                    </button>
-                    <button
-                      className="home-action"
-                      onClick={() => resume(s)}
-                      title="ブリッジ内で claude を起動（サーバーを落とすと終了・ブラウザからのみ操作）"
-                    >
-                      内蔵
-                    </button>
+                    {!isCodex && (
+                      <>
+                        <button
+                          className="home-action primary"
+                          onClick={() => resumeInTmux(s)}
+                          title="tmux に新しい window を作って claude --resume で起こす。ブリッジを落としても生き残り、ターミナルからも操作できる"
+                        >
+                          tmux で再開
+                        </button>
+                        <button
+                          className="home-action"
+                          onClick={() => openDetail(s)}
+                          title="指示ごとのトークン・コミット・PR"
+                        >
+                          詳細
+                        </button>
+                        <button
+                          className="home-action"
+                          onClick={() => resume(s)}
+                          title="ブリッジ内で claude を起動（サーバーを落とすと終了・ブラウザからのみ操作）"
+                        >
+                          内蔵
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
