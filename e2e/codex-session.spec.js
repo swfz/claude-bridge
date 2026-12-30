@@ -49,3 +49,15 @@ test('Codex の会話が直近の一覧に出て、閲覧タブで読める（�
   await tab.getByRole('button', { name: '閉じる' }).click();
   await expect(tab).toHaveCount(0);
 });
+
+test('一覧のタイトルの列が狭いときは、モデル名よりタイトルを優先する', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto('/');
+  const row = page.locator('.home-row', { hasText: TITLE });
+  await expect(row.locator('.home-model')).toBeHidden();
+  const title = await row.locator('.home-row-name-text').boundingBox();
+  expect(title.width).toBeGreaterThan(40);
+
+  await page.setViewportSize({ width: 1800, height: 720 });
+  await expect(row.locator('.home-model')).toBeVisible();
+});

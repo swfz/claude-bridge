@@ -1035,6 +1035,14 @@
   display: flex;
   align-items: baseline;
   min-width: 0;
+  container-type: inline-size;
+}
+
+/* 列が狭いときはタイトルを優先する（モデル名は Ctx 列のツールチップにも出る） */
+@container (max-width: 120px) {
+  .home-row-name .home-model {
+    display: none;
+  }
 }
 
 .home-row-name-text {
