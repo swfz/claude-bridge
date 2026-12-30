@@ -169,6 +169,7 @@
   align-items: center;
   gap: 8px;
   height: 18px;
+  container-type: inline-size;
 }
 
 /* AI タイトル（サマリー）をそのままタブ名にするため、長文はここで省略する。
@@ -211,6 +212,13 @@
   width: 12px;
   height: 12px;
   color: var(--tab-faint);
+}
+
+/* サイドバーを最小幅近くまで縮めたときは、タイトルの幅を優先する（実行形態はホバーのカードにも出る） */
+@container (max-width: 130px) {
+  .tab-type {
+    display: none;
+  }
 }
 
 /* 自作グループや移動してきたタブのディレクトリ。出どころのグループ色の小ドット */
@@ -513,6 +521,20 @@
 .tab-mark-lock,
 .tab-mark-pip {
   color: var(--text-secondary);
+}
+
+/* タイトルのすぐ前なので、行の gap（8px）より詰める */
+.tab-row .tab-agent {
+  margin-right: -3px;
+  font-size: 12px;
+}
+
+/* 折りたたみ時。右上は状態ドット、左下は Star などの印が使う */
+.tab-mini .tab-mini-agent {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  font-size: 9px;
 }
 
 /* ==== グループ（枠・背景・色帯なし。区切りは余白） ==== */

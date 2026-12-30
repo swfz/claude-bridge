@@ -938,3 +938,31 @@ describe('open-tabs: Claude 側の生の名前（claudeName）', () => {
     assert.equal(snap[0].claudeName, 'aaaaaaaa/子');
   });
 });
+
+describe('open-tabs: Codex の会話の閲覧タブ', () => {
+  const tab = { type: 'readonly', id: 'ro1', name: 'c', cwd: '/w/app', claudeSessionId: 'cx-1', agent: 'codex' };
+
+  it('agent を保存・復元でき、Claude の JSONL の置き場を作らない', () => {
+    const [saved] = tabsFromSessions([{ ...tab, alive: true }]);
+    assert.equal(saved.agent, 'codex');
+    assert.equal(saved.projectDir, null);
+    const { tabs } = sanitizeOpenTabs(JSON.parse(JSON.stringify({ tabs: [saved] })));
+    assert.deepEqual(planRestore({ tabs }).readonly, [saved]);
+  });
+
+  it('閲覧タブ以外や知らない agent は無視する', () => {
+    const { tabs } = sanitizeOpenTabs({
+      tabs: [
+        { ...tab, type: 'tmux' },
+        { ...tab, agent: 'other' },
+      ],
+    });
+    assert.deepEqual(
+      tabs.map((t) => [t.agent, t.projectDir]),
+      [
+        [undefined, '-w-app'],
+        [undefined, '-w-app'],
+      ],
+    );
+  });
+});

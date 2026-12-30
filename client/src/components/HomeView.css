@@ -1017,6 +1017,10 @@
 }
 
 /* モデル名。全セッションに付くので、色は付けず小さな等幅の文字に留める */
+.home-row-agent {
+  margin-right: 6px;
+}
+
 .home-model {
   flex-shrink: 0;
   margin-left: 6px;

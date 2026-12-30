@@ -1524,8 +1524,8 @@ export default function App() {
 
   // claude を起動せず、既存セッションの JSONL を読むだけの閲覧ビューを開く（送信欄は inbox 経由）
   const handleOpenReadonly = useCallback(
-    ({ claudeSessionId, name, cwd, projectDir }) => {
-      send({ type: 'open_readonly_session', claudeSessionId, name, cwd, projectDir });
+    ({ claudeSessionId, name, cwd, projectDir, agent }) => {
+      send({ type: 'open_readonly_session', claudeSessionId, name, cwd, projectDir, ...(agent ? { agent } : {}) });
       setShowNewSession(false);
       setClaudeSessions(null);
     },
@@ -2143,6 +2143,8 @@ export default function App() {
   }, []);
   // 閲覧専用セッションは JSONL を読むだけ。chat 固定で、送信は inbox 経由（send_to_agent）
   const isReadonly = activeSession?.type === 'readonly';
+  // Codex の会話は読むだけ。送り先が無いので、入力欄とレビュー（指摘を送る操作）を出さない
+  const isCodex = activeSession?.agent === 'codex';
   const effectiveViewMode = isReadonly ? 'chat' : viewMode;
   // ホーム表示中はセッション固有の UI（ビュー切替・レビュー・Refs・入力欄）を出さない
   const sessionUiVisible = !showHome && !!activeSessionId;
@@ -2163,7 +2165,7 @@ export default function App() {
 
   // 閲覧タブは inbox 経由（Stop hook が次の応答終了時に注入）なので、tmux ペインに繋がっていないと
   // 送っても届かない／いつ届くか分からない。送信前に気づけるよう入力欄の直上に出す
-  const readonlyDelivery = isReadonly ? readonlyDeliveryState(activeSession, runningSessions) : null;
+  const readonlyDelivery = isReadonly && !isCodex ? readonlyDeliveryState(activeSession, runningSessions) : null;
   let readonlyNotice = null;
   if (readonlyDelivery?.kind === 'tmux') {
     const r = readonlyDelivery.running;
@@ -2245,15 +2247,16 @@ export default function App() {
         onClick: () => setShowFileExplorer(!showFileExplorer),
         title: 'ファイラを表示/非表示',
       },
-    chatPanelsVisible && {
-      key: 'review',
-      label: 'Review',
-      icon: TbChecklist,
-      active: showReviewPanel,
-      onClick: () => setShowReviewPanel(!showReviewPanel),
-      count: reviewCount,
-      title: 'レビュー（指摘を溜めて Submit で一括送信）',
-    },
+    chatPanelsVisible &&
+      !isCodex && {
+        key: 'review',
+        label: 'Review',
+        icon: TbChecklist,
+        active: showReviewPanel,
+        onClick: () => setShowReviewPanel(!showReviewPanel),
+        count: reviewCount,
+        title: 'レビュー（指摘を溜めて Submit で一括送信）',
+      },
     chatPanelsVisible && {
       key: 'refs',
       label: 'Refs',
@@ -2274,6 +2277,7 @@ export default function App() {
           cwd: activeSession.cwd,
           color: dirColorOfCwd(activeSession.cwd),
           claudeSessionId: activeSession.claudeSessionId || null,
+          agent: activeSession.agent,
         }
       : null;
   const hiddenSensitiveCount = shareMode
@@ -2438,13 +2442,14 @@ export default function App() {
                     <ChatView
                       messages={messages}
                       sessionCwd={sessions.find((s) => s.id === activeSessionId)?.cwd}
-                      onAddAnchoredReview={handleAddAnchoredReview}
+                      agentName={isCodex ? 'Codex' : 'Claude'}
+                      onAddAnchoredReview={isCodex ? undefined : handleAddAnchoredReview}
                       jumpToUuid={jumpToUuid}
                       onJumpDone={handleJumpDone}
                       onOpenPreview={handleOpenPreview}
                       onPreviewMarkdown={handlePreviewMarkdown}
-                      onOpenFileReview={handleOpenFileReview}
-                      onPickMessageForReview={handlePickMessageForReview}
+                      onOpenFileReview={isCodex ? undefined : handleOpenFileReview}
+                      onPickMessageForReview={isCodex ? undefined : handlePickMessageForReview}
                       pins={pins}
                       onTogglePin={handleTogglePin}
                       onOpenTaskNotice={handleOpenTaskNotice}
@@ -2492,7 +2497,7 @@ export default function App() {
 
                     {activeBtw && <BtwOverlay overlay={activeBtw} onKey={handleBtwKey} />}
 
-                    {isReadonly ? (
+                    {isCodex ? null : isReadonly ? (
                       <InputBar
                         key={activeSessionId}
                         draftKey={activeSessionId}
@@ -2522,7 +2527,7 @@ export default function App() {
                 )}
               </main>
 
-              {showReviewPanel && chatPanelsVisible && (
+              {showReviewPanel && chatPanelsVisible && !isCodex && (
                 <ReviewDraftPanel
                   key={activeSessionId}
                   items={reviewItems}

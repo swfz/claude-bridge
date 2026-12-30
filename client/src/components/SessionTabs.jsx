@@ -33,6 +33,8 @@ import {
   visibleTabsOf,
 } from '../utils/tabGroups.js';
 import ShortcutHints from './ShortcutHints.jsx';
+import AgentIcon from './AgentIcon.jsx';
+import { agentLabelOf } from '../utils/agentLabel.js';
 import TabHoverCard from './TabHoverCard.jsx';
 import './SessionTabs.css';
 
@@ -564,6 +566,7 @@ export default function SessionTabs({
       },
       session.cwd && { label: 'ディレクトリ', value: session.cwd, mono: true },
       worktree && { label: 'worktree', value: worktree },
+      { label: 'エージェント', value: agentLabelOf(session.agent) },
       { label: '実行形態', value: TYPE_LABELS[session.type || 'pty'] || session.type },
       forkRowOf(session, group),
       marks.length > 0 && { label: '印', value: marks.join('・') },
@@ -605,9 +608,10 @@ export default function SessionTabs({
           {...dndPropsOf(session, groupKey)}
           className={`${className} tab-mini`}
           onClick={() => session.alive && onSelect(session.id)}
-          title={`${session.name}${typeLabel} / ${dot.title}${markLabel}\n${session.cwd || ''}`}
+          title={`${session.name} [${agentLabelOf(session.agent)}]${typeLabel} / ${dot.title}${markLabel}\n${session.cwd || ''}`}
         >
           <span className="tab-mini-avatar">{miniLabel(project)}</span>
+          <AgentIcon agent={session.agent} className="tab-mini-agent" />
           <span className={`tab-status ${dot.className}`} />
           {(isStarredTab || isSensitiveTab || isPipTab) && (
             <span className="tab-mini-marks">
@@ -643,6 +647,7 @@ export default function SessionTabs({
           {isStarredTab && <TbStarFilled className="tab-mark tab-mark-star" aria-label="Star 付き" />}
           {isSensitiveTab && <TbLock className="tab-mark tab-mark-lock" aria-label="共有モード中は隠すセッション" />}
           {isPipTab && <TbPictureInPicture className="tab-mark tab-mark-pip" aria-label="小窓に表示中" />}
+          <AgentIcon agent={session.agent} className="tab-agent" />
           <span className="tab-name">{session.name}</span>
           {dirLabel && (
             <span className="tab-dir">

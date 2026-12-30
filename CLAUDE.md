@@ -46,6 +46,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 | `CLAUDE_BRIDGE_DIR`                | ブリッジのデータディレクトリ（inbox・レビュー・ピン・レート制限・ヒートマップのキャッシュ・走査結果と検索の SQLite）。サーバー・フック・setup スクリプト共通 | `~/.claude-bridge`           | 本番 / テスト / E2E       |
 | `CLAUDE_BRIDGE_PROJECTS_DIR`       | Claude の JSONL の置き場（`CLAUDE_PROJECTS_DIR`）                                                                                                            | `~/.claude/projects`         | E2E（fixture に差し替え） |
 | `CLAUDE_BRIDGE_SESSIONS_DIR`       | Claude のセッションステータスファイルの置き場（`<pid>.json`）                                                                                                | `~/.claude/sessions`         | E2E（fixture に差し替え） |
+| `CLAUDE_BRIDGE_CODEX_DIR`          | Codex のデータディレクトリ（会話ログ `sessions/` と名前の索引）。未設定なら `CODEX_HOME`                                                                     | `~/.codex`                   | E2E（fixture に差し替え） |
 | `CLAUDE_BRIDGE_SHELL_TASKS_ROOT`   | Bash 出力ファイル（`tasks/<taskId>.output`）の起点（`SHELL_TASKS_ROOT`）                                                                                     | `<os.tmpdir()>/claude-<uid>` | E2E（fixture に差し替え） |
 | `CLAUDE_BRIDGE_WATCH_INTERVAL`     | `scripts/hooks/bridge-watch.js` の inbox ポーリング間隔（秒）                                                                                                | `5`                          | 本番（フック）            |
 | `CLAUDE_BRIDGE_FORK_PARENT_RESUME` | `0` で `/branch` の分岐元を tmux で再開せず閲覧タブで開く                                                                                                    | 未設定（tmux で再開）        | E2E                       |
@@ -82,6 +83,9 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
 - **[docs/home.md](docs/home.md)** -- ホーム画面、やり残し判定、活動パネル、セッション詳細
   - server: `search-index.js` `session-artifacts.js` `session-completion.js` `pr-state.js` `session-turns.js` `session-insight.js` `session-recent.js` `activity-heatmap.js`（AI 稼働時間の推定は [docs/ai-active-time.md](docs/ai-active-time.md) も読む）
   - client: `HomeView` `HomeArtifactChips` `SessionSearchDialog` `SessionSearchContext` `RecentPeek` `ActivityPanel` `SessionDetailDrawer` `SessionInsight` `utils/sessionInsight.js` `utils/completionState.js` `utils/heatmap.js` `utils/highlight.js`
+- **[docs/codex.md](docs/codex.md)** -- Codex の会話の閲覧（一覧・閲覧タブ。送信は無い）
+  - server: `codex-files.js` `codex-messages.js` `codex-sessions.js`
+  - client: `AgentIcon` `utils/agentLabel.js`
 - **[docs/analytics.md](docs/analytics.md)** -- Analytics 画面、週間カレンダー、連続稼働の数え方
   - server: `analytics.js` `approvals.js` `skill-cost.js`
   - client: `AnalyticsView` `CalendarView` `LongRunTraits` `SkillCostTable` `utils/analytics.js` `utils/calendar.js` `utils/longRunTraits.js`

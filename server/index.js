@@ -19,6 +19,7 @@ import {
   listRecentSessions,
   loadSessionHistory,
 } from './claude-sessions.js';
+import { CodexWatcher, findCodexSession, listRecentCodexSessions, loadCodexHistory } from './codex-sessions.js';
 import { JsonlWatcher, nextWatchedSessionId } from './jsonl-watcher.js';
 import { createForkParentCache, createForkParentOpener } from './fork-parent.js';
 import { resolveChildParents, seedJsonlClaudeName } from './child-name.js';
@@ -416,6 +417,7 @@ const sessionManager = new SessionManager(storage);
 const tmuxSessionManager = new TmuxSessionManager();
 const readonlySessionManager = new ReadonlySessionManager();
 const jsonlWatcher = new JsonlWatcher();
+const codexWatcher = new CodexWatcher();
 
 // クライアントから来るセッション ID 配列（Star 付きなど）を検証する。
 // ファイル名の一部になるので inbox と同じ文字種に限り、件数も抑える。
@@ -860,15 +862,20 @@ function seedClaudeName(session) {
 }
 
 // 閲覧タブを作って JSONL 監視を始めるところまで（open_readonly_session と復元で共用）
-function openReadonlyTab({ id, name, userNamed, cwd, claudeSessionId, projectDir }) {
+function openReadonlyTab({ id, name, userNamed, cwd, claudeSessionId, projectDir, agent }) {
   const session = readonlySessionManager.create({
     id,
     name: name || `閲覧: ${(claudeSessionId || '').slice(0, 8)}`,
     userNamed,
     cwd,
     claudeSessionId,
-    projectDir,
+    projectDir: agent === 'codex' ? null : projectDir,
+    agent,
   });
+  if (session.agent === 'codex') {
+    codexWatcher.start({ bridgeSessionId: session.id, threadId: claudeSessionId, onMessage: (m) => broadcast(m) });
+    return session;
+  }
   // 既存 JSONL の新着のみ監視（attachExisting）。プロセス起動はしない
   try {
     jsonlWatcher.startWatching({
@@ -2044,7 +2051,10 @@ wss.on('connection', (ws) => {
         const session = findSession(msg.sessionId);
         let ok = false;
         try {
-          if (session?.type === 'readonly') {
+          if (session?.agent === 'codex') {
+            // inbox を読むのは Claude Code のフックだけなので、書いても Codex には届かない
+            throw new Error('Codex の会話には送信できません（閲覧のみ）');
+          } else if (session?.type === 'readonly') {
             // readonly は PTY を持たないため inbox 経由（宛先は claudeSessionId）
             storage.appendInbox(session.claudeSessionId || key, { text: body });
             ok = true;
@@ -2108,7 +2118,11 @@ wss.on('connection', (ws) => {
       }
 
       case 'load_session_history': {
-        loadSessionHistory(msg.claudeSessionId, msg.projectDir).then((history) => {
+        const isCodex = findSession(msg.sessionId)?.agent === 'codex';
+        const loadHistory = isCodex
+          ? loadCodexHistory(msg.claudeSessionId)
+          : loadSessionHistory(msg.claudeSessionId, msg.projectDir);
+        loadHistory.then((history) => {
           ws.send(
             JSON.stringify({
               type: 'session_history',
@@ -2236,8 +2250,20 @@ wss.on('connection', (ws) => {
               listRecentSessions({ days, limit: 500, includeSessionIds: starred, sessionIds, includeHeadless }),
             )
           : listRecentSessions({ days, limit: recentSessionLimit(days), includeSessionIds: starred, includeHeadless });
-        load
-          .then((recent) => {
+        // Codex の会話も同じ一覧に混ぜる。読めなくても Claude 側の一覧は出す
+        const loadCodex = listRecentCodexSessions({
+          days,
+          limit: period ? 500 : recentSessionLimit(days),
+          includeSessionIds: starred,
+          period,
+          includeHeadless,
+        }).catch((err) => {
+          console.error('[codex] 一覧を読めませんでした:', err.message);
+          return [];
+        });
+        Promise.all([load, loadCodex])
+          .then(([claude, codex]) => {
+            const recent = [...claude, ...codex].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
             ws.send(
               JSON.stringify({
                 type: 'recent_sessions',
@@ -2529,6 +2555,24 @@ wss.on('connection', (ws) => {
 
       case 'open_readonly_session': {
         // claude プロセスを起動せず、既存セッションの JSONL を読むだけのビュー
+        if (msg.agent === 'codex') {
+          try {
+            const found = await findCodexSession(msg.claudeSessionId);
+            if (!found) throw new Error('会話のログが見つかりません');
+            const tab = openReadonlyTab({
+              name: msg.name || found.title,
+              cwd: found.cwd,
+              claudeSessionId: msg.claudeSessionId,
+              agent: 'codex',
+            });
+            // 履歴はタブを開いたクライアントが load_session_history で取りに来る
+            sendTo(ws, { type: 'session_opened', bridgeSessionId: tab.id });
+            broadcastSessionList();
+          } catch (e) {
+            sendTo(ws, { type: 'home_error', message: `Codex の会話を開けませんでした: ${e.message}` });
+          }
+          break;
+        }
         // projectDir 未指定なら cwd から導出する
         const roProjectDir = msg.projectDir || cwdToProjectDir(msg.cwd || '');
         const session = openReadonlyTab({
@@ -2560,6 +2604,7 @@ wss.on('connection', (ws) => {
 
       case 'close_readonly_session': {
         jsonlWatcher.stopWatching(msg.sessionId);
+        codexWatcher.stop(msg.sessionId);
         readonlySessionManager.remove(msg.sessionId);
         broadcastSessionList();
         break;

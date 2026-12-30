@@ -65,6 +65,8 @@ export function classifyCompletion(session, { running = false } = {}) {
   if (running && session.waitingFor) return 'waiting';
   if (running && isBusy(session.status)) return 'working';
   if (TURN_NOT_ENDED.has(session.turnState)) return 'interrupted';
+  // Codex の会話は編集・コミットを追っていないので、終わったものの状態は判定しない
+  if (session.agent === 'codex') return null;
   const completion = session.completion;
   const prs = prOutcome(completion);
   if (hasNoEdits(completion) && !prs) return session.lastAssistantQuestion ? 'asking' : 'consult';

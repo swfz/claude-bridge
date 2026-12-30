@@ -1,6 +1,7 @@
 import { TbBell, TbBellOff, TbEye, TbEyeOff, TbMoon, TbSun } from 'react-icons/tb';
 import { parseCwd } from '../utils/cwdLabel.js';
 import DriftNotice from './DriftNotice.jsx';
+import AgentIcon from './AgentIcon.jsx';
 import SessionIdCopy from './SessionIdCopy.jsx';
 import UsageMeter from './UsageMeter.jsx';
 import './TopBar.css';
@@ -33,6 +34,7 @@ function CurrentSession({ session }) {
         style={session.color ? { background: session.color } : undefined}
       />
       {project && <span className="topbar-current-dir">{project}</span>}
+      <AgentIcon agent={session.agent} />
       <span className="topbar-current-title">{session.title}</span>
       {session.claudeSessionId && <SessionIdCopy id={session.claudeSessionId} className="topbar-session-id" />}
     </div>
