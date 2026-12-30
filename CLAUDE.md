@@ -78,7 +78,7 @@ pnpm mutation --include <file>  # ミューテーションテスト（@mizchi/mu
   - client: `App` `ChatView` `FilePreview` `WorkingIndicator` `InputBar` `ArtifactStrip` `SessionIdLink` `ChatLinkProvider` `hooks/useStickToBottom.js` `utils/toolLines.js` `utils/working.js` `utils/sessionIdRef.js` `utils/remarkSessionIds.js` `utils/remarkInlineRefs.js`
 - **[docs/sidebar-topbar.md](docs/sidebar-topbar.md)** -- サイドバーのタブとグループ、トップバー、使用量メーター、statusLine tee
   - server: `tab-title.js` `rate-limits.js` `scripts/statusline/`
-  - client: `SessionTabs` `TopBar` `UsageMeter` `SessionIdCopy` `utils/tabGroups.js` `utils/tabOrder.js` `utils/contextUsage.js`
+  - client: `SessionTabs` `TabHoverCard` `TopBar` `UsageMeter` `SessionIdCopy` `utils/tabGroups.js` `utils/tabOrder.js` `utils/contextUsage.js`
 - **[docs/home.md](docs/home.md)** -- ホーム画面、やり残し判定、活動パネル、セッション詳細
   - server: `search-index.js` `session-artifacts.js` `session-completion.js` `pr-state.js` `session-turns.js` `session-insight.js` `session-recent.js` `activity-heatmap.js`（AI 稼働時間の推定は [docs/ai-active-time.md](docs/ai-active-time.md) も読む）
   - client: `HomeView` `HomeArtifactChips` `SessionSearchDialog` `SessionSearchContext` `RecentPeek` `ActivityPanel` `SessionDetailDrawer` `SessionInsight` `utils/sessionInsight.js` `utils/completionState.js` `utils/heatmap.js` `utils/highlight.js`

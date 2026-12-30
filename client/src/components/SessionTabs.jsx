@@ -4,7 +4,6 @@ import {
   TbChevronDown,
   TbEye,
   TbFolder,
-  TbGitBranch,
   TbGitFork,
   TbLock,
   TbLockOpen,
@@ -20,8 +19,8 @@ import {
   TbX,
 } from 'react-icons/tb';
 import { parseCwd } from '../utils/cwdLabel.js';
-import { contextPercent, formatTokens, sidebarUsageColor } from '../utils/contextUsage.js';
-import { shortModelName, modelTitleLine } from '../utils/modelLabel.js';
+import { contextPercent, formatTokens, isUsageNotable, sidebarUsageColor } from '../utils/contextUsage.js';
+import { shortModelName } from '../utils/modelLabel.js';
 import {
   autoGroupKeyOf,
   forkDepthOf,
@@ -34,12 +33,17 @@ import {
   visibleTabsOf,
 } from '../utils/tabGroups.js';
 import ShortcutHints from './ShortcutHints.jsx';
+import TabHoverCard from './TabHoverCard.jsx';
 import './SessionTabs.css';
 
 const MIN_WIDTH = 160;
 const MAX_WIDTH = 480;
 const DEFAULT_WIDTH = 240;
 const COLLAPSED_WIDTH = 48;
+const CARD_DELAY_MS = 300;
+// 使用率の輪の半径（viewBox 14x14、線の太さ 2.5）
+const RING_RADIUS = 5.5;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 function readStoredWidth() {
   const stored = Number(localStorage.getItem('sidebarWidth'));
@@ -63,15 +67,37 @@ function miniLabel(project) {
   return String(project).slice(0, 2).toUpperCase();
 }
 
-// タブ名の title。分岐先なら分岐元、Fork の子なら親（開いていればそのタブ名、無ければ ID の先頭）を添える
-function forkTitleOf(session, group) {
+// 詳細カードに出す親子関係。分岐先なら分岐元、Fork の子なら親（開いていればそのタブ名、無ければ ID の先頭）
+function forkRowOf(session, group) {
   const from = session.forkedFromSessionId || session.childOfSessionId;
-  if (!from) return session.name;
+  if (!from) return null;
   const parent = group?.sessions?.find((s) => s.claudeSessionId === from);
   const parentLabel = parent?.name || from.slice(0, 8);
   return session.forkedFromSessionId
-    ? `${session.name}\n/branch の分岐先（分岐元: ${parentLabel}）`
-    : `${session.name}\nFork の子セッション（親: ${parentLabel}。会話は引き継いでいません）`;
+    ? { label: '分岐元', value: `${parentLabel}（/branch）` }
+    : { label: '親', value: `${parentLabel}（Fork。会話は引き継いでいません）` };
+}
+
+// コンテキスト使用率の輪。使用率は履歴を読み込んだ後（＝タブを開いた後）にしか分からないので、
+// 無いときも同じ大きさの枠だけ置き、届いた瞬間にタイトルの幅が変わらないようにする
+function ContextRing({ usage }) {
+  if (!usage) return <span className="tab-context" />;
+  const pct = contextPercent(usage);
+  return (
+    <span className="tab-context" role="img" aria-label={`コンテキスト ${pct}%`}>
+      <svg viewBox="0 0 14 14" aria-hidden="true">
+        <circle className="tab-context-track" cx="7" cy="7" r={RING_RADIUS} />
+        <circle
+          className="tab-context-fill"
+          cx="7"
+          cy="7"
+          r={RING_RADIUS}
+          style={{ stroke: sidebarUsageColor(pct) }}
+          strokeDasharray={`${(pct / 100) * RING_LENGTH} ${RING_LENGTH}`}
+        />
+      </svg>
+    </span>
+  );
 }
 
 // Fork（子セッションを起こす）を出すタブ: 割るペインを持つ tmux タブで、親の ID が分かっているもの
@@ -230,6 +256,34 @@ export default function SessionTabs({
       document.removeEventListener('mousedown', onDown);
     };
   }, [colorPickerKey]);
+  // 詳細カードを出しているタブ {id, left, top}。中身は描画のたびに id から引く
+  const [card, setCard] = useState(null);
+  const cardTimer = useRef(null);
+  const hideCard = useCallback(() => {
+    clearTimeout(cardTimer.current);
+    setCard(null);
+  }, []);
+  useEffect(() => () => clearTimeout(cardTimer.current), []);
+  const showCardLater = (id, el) => {
+    clearTimeout(cardTimer.current);
+    cardTimer.current = setTimeout(() => {
+      if (!el.isConnected) return;
+      const left = el.closest('.session-tabs').getBoundingClientRect().right + 4;
+      setCard({ id, left, top: el.getBoundingClientRect().top });
+    }, CARD_DELAY_MS);
+  };
+  // タッチでは出さない（離れる操作が無く出たままになる）。押したら閉じる（選択・ボタン・D&D の邪魔をしない）
+  const cardPropsOf = (session) => ({
+    onPointerEnter: (e) => {
+      if (e.pointerType === 'mouse' && childInputFor !== session.id) showCardLater(session.id, e.currentTarget);
+    },
+    onPointerLeave: hideCard,
+    onPointerDown: hideCard,
+    onFocus: (e) => {
+      if (e.target.matches('.tab-action:focus-visible')) showCardLater(session.id, e.currentTarget);
+    },
+    onBlur: hideCard,
+  });
   const endDrag = useCallback(() => {
     setDragId(null);
     setDragGroupKey(null);
@@ -324,6 +378,15 @@ export default function SessionTabs({
   // パレットを回す（ホーム・トップバー・カレンダーも同じ規則）
   const colorByKey = groupColorMap(shownGroups, groupColors);
 
+  // カードの対象。行が消えたとき（畳んだグループで別タブへ移った・共有モードで隠れた）は pointerleave が来ないので、
+  // 今出ている行だけから探し、無ければ state も消す（残すと、行が戻ったときにカードがひとりでに出る）
+  const cardGroup = card && shownGroups.find((g) => visibleTabsOf(g, activeSessionId).some((s) => s.id === card.id));
+  const cardTarget = cardGroup ? { group: cardGroup, session: cardGroup.sessions.find((s) => s.id === card.id) } : null;
+  const cardOrphaned = Boolean(card) && !cardTarget;
+  useEffect(() => {
+    if (cardOrphaned) hideCard();
+  }, [cardOrphaned, hideCard]);
+
   const shownWidth = collapsed ? COLLAPSED_WIDTH : width;
 
   return (
@@ -335,7 +398,10 @@ export default function SessionTabs({
       <div className="sidebar-head">
         <button
           className="sidebar-toggle"
-          onClick={() => setCollapsed((c) => !c)}
+          onClick={() => {
+            hideCard();
+            setCollapsed((c) => !c);
+          }}
           title={collapsed ? 'タブリストを開く' : 'タブリストを閉じる'}
           aria-label={collapsed ? 'タブリストを開く' : 'タブリストを閉じる'}
           aria-expanded={!collapsed}
@@ -362,7 +428,7 @@ export default function SessionTabs({
       <button className="tab-new" onClick={onNew} title="新しいセッション">
         {collapsed ? '＋' : '＋ 新しいセッション'}
       </button>
-      <div className="tabs-list">
+      <div className="tabs-list" onScroll={hideCard}>
         {shownGroups.map((group) => {
           const visible = visibleTabsOf(group, activeSessionId);
           const hasActive = group.sessions.some((s) => s.id === activeSessionId);
@@ -472,24 +538,62 @@ export default function SessionTabs({
       </div>
       {/* 折りたたみ中は幅が足りないので出さない */}
       {!collapsed && <ShortcutHints />}
+      {!collapsed && cardTarget && renderCard()}
     </div>
   );
+
+  // 1 行の行に出さない詳細。ホバー中は右端が操作ボタンで隠れるので、行に出しているものもここで読めるようにする
+  function renderCard() {
+    const { group, session } = cardTarget;
+    const { worktree } = parseCwd(session.cwd);
+    const { dot, isStarredTab, isSensitiveTab, isPipTab } = tabStateOf(session);
+    const usage = contextBySession?.get(session.id) || null;
+    const pct = usage ? contextPercent(usage) : 0;
+    const marks = [
+      isStarredTab && 'Star 付き',
+      isSensitiveTab && '共有モード中は隠す',
+      isPipTab && 'プレビューか差分を小窓に表示中',
+    ].filter(Boolean);
+    const rows = [
+      { label: '状態', value: dot.title },
+      shortModelName(usage?.model) && { label: 'モデル', value: usage.model, mono: true },
+      usage && {
+        label: 'コンテキスト',
+        value: `${pct}%（${formatTokens(usage.contextTokens)} / ${formatTokens(usage.contextWindow)}）`,
+        color: isUsageNotable(pct) ? sidebarUsageColor(pct) : undefined,
+      },
+      session.cwd && { label: 'ディレクトリ', value: session.cwd, mono: true },
+      worktree && { label: 'worktree', value: worktree },
+      { label: '実行形態', value: TYPE_LABELS[session.type || 'pty'] || session.type },
+      forkRowOf(session, group),
+      marks.length > 0 && { label: '印', value: marks.join('・') },
+    ].filter(Boolean);
+    return <TabHoverCard anchor={card} title={session.name} rows={rows} />;
+  }
+
+  // 行と詳細カードで共通の状態
+  function tabStateOf(session) {
+    const hasAttention = session.alive && attentionIds?.has(session.id);
+    const isWaiting = Boolean(session.waitingFor) && session.alive;
+    return {
+      hasAttention,
+      dot: statusDotOf(session, { isWaiting, hasAttention }),
+      // Star / センシティブはホームと同じ claudeSessionId 単位。付け外しは展開表示のホバーボタンとホーム
+      isStarredTab: Boolean(session.claudeSessionId && starredIds?.has(session.claudeSessionId)),
+      isSensitiveTab: Boolean(session.claudeSessionId && sensitiveIds?.has(session.claudeSessionId)),
+      // プレビューか差分を小窓（PiP）に出しているセッション。小窓は他のタブへ移っても残るので、どこから開いたかを示す
+      isPipTab: Boolean(pipSessionId) && session.id === pipSessionId,
+    };
+  }
 
   function renderTab(session, group) {
     const groupKey = group?.key;
     const { project, worktree } = parseCwd(session.cwd);
-    const hasAttention = session.alive && attentionIds?.has(session.id);
-    const isWaiting = Boolean(session.waitingFor) && session.alive;
-    // Star / センシティブはホームと同じ claudeSessionId 単位。付け外しは展開表示のホバーボタンとホーム
-    const isStarredTab = Boolean(session.claudeSessionId && starredIds?.has(session.claudeSessionId));
-    const isSensitiveTab = Boolean(session.claudeSessionId && sensitiveIds?.has(session.claudeSessionId));
-    // プレビューか差分を小窓（PiP）に出しているセッション。小窓は他のタブへ移っても残るので、どこから開いたかを示す
-    const isPipTab = Boolean(pipSessionId) && session.id === pipSessionId;
+    const { hasAttention, dot, isStarredTab, isSensitiveTab, isPipTab } = tabStateOf(session);
     // `/branch` の分岐先は同じグループの分岐元の直下に一段字下げする（折りたたみ表示・畳んだグループでは字下げしない）
     const forkDepth = !collapsed && group && !group.collapsed ? forkDepthOf(group, session) : 0;
     const forkClass = forkDepth > 0 ? ` tab-fork tab-fork-${forkDepth}` : '';
     const className = `tab ${session.id === activeSessionId ? 'active' : ''} ${!session.alive ? 'dead' : ''} ${hasAttention ? 'tab-attention' : ''}${forkClass}${dndClassOf(session)}`;
-    const dot = statusDotOf(session, { isWaiting, hasAttention });
 
     if (collapsed) {
       // 折りたたみ時はアイコン相当（頭文字＋状態）だけ。詳細は tooltip に逃がす
@@ -518,9 +622,9 @@ export default function SessionTabs({
 
     // コンテキスト使用率は展開表示のみ（折りたたみ時は幅が足りない）
     const contextUsage = contextBySession?.get(session.id) || null;
-    const contextPct = contextUsage ? contextPercent(contextUsage) : 0;
-    const modelLabel = shortModelName(contextUsage?.model);
     const showDir = shouldShowDir(session, group) && Boolean(project);
+    // 見出しと同じリポジトリなら名前の繰り返しになるので、違いが分かる worktree 名のほうを出す
+    const dirLabel = showDir ? project : worktree;
     // 対応するディレクトリグループが表示されていれば、その色のドットで出どころを紐づける
     const dirColor = showDir ? colorByKey.get(autoGroupKeyOf(session)) : null;
     const typeLabel = TYPE_LABELS[session.type || 'pty'];
@@ -529,61 +633,26 @@ export default function SessionTabs({
       <div
         key={session.id}
         {...dndPropsOf(session, groupKey)}
+        {...cardPropsOf(session)}
         className={className}
         onClick={() => session.alive && onSelect(session.id)}
       >
         <div className="tab-row">
-          <span className={`tab-status ${dot.className}`} title={dot.title} />
+          <span className={`tab-status ${dot.className}`} role="img" aria-label={dot.title} />
           {/* Star / 🔒 / 小窓はタブを探す手がかりなのでタイトルの前に置く。右端だとホバーのボタンに隠れる */}
-          {isStarredTab && <TbStarFilled className="tab-mark tab-mark-star" title="Star 付き（未解決／続きをやる）" />}
-          {isSensitiveTab && <TbLock className="tab-mark tab-mark-lock" title="共有モード中は隠すセッション" />}
-          {isPipTab && (
-            <TbPictureInPicture
-              className="tab-mark tab-mark-pip"
-              title="このセッションのプレビューか差分を小窓に出しています（指摘はこのセッションへ送られます）"
-            />
-          )}
-          <span className="tab-name" title={forkTitleOf(session, group)}>
-            {session.name}
-          </span>
-        </div>
-        {/* 2 行目は中身が無くても常に出して高さを確保する。使用率は履歴を読み込んだ後（＝タブを開いた後）に
-            しか分からないので、出し入れするとクリックした瞬間に行が伸びる */}
-        <div className="tab-meta">
-          {showDir && (
-            <span className="tab-meta-item tab-dir" title={session.cwd}>
+          {isStarredTab && <TbStarFilled className="tab-mark tab-mark-star" aria-label="Star 付き" />}
+          {isSensitiveTab && <TbLock className="tab-mark tab-mark-lock" aria-label="共有モード中は隠すセッション" />}
+          {isPipTab && <TbPictureInPicture className="tab-mark tab-mark-pip" aria-label="小窓に表示中" />}
+          <span className="tab-name">{session.name}</span>
+          {dirLabel && (
+            <span className="tab-dir">
               {dirColor && <span className="tab-dir-dot" style={{ background: dirColor }} />}
-              <TbFolder className="tab-meta-icon" aria-hidden="true" />
-              <span className="tab-meta-text mono">{project}</span>
-            </span>
-          )}
-          {worktree && (
-            <span className="tab-meta-item tab-branch" title={`worktree: ${worktree}`}>
-              <TbGitBranch className="tab-meta-icon" aria-hidden="true" />
-              <span className="tab-meta-text">{worktree}</span>
+              <span className="tab-dir-text">{dirLabel}</span>
             </span>
           )}
           {/* tmux は既定なので出さない。それ以外の実行形態だけ薄いアイコンで例外として示す */}
-          {typeLabel && TypeIcon && <TypeIcon className="tab-meta-icon tab-type" title={typeLabel} />}
-          {modelLabel && (
-            <span className="tab-meta-item tab-model" title={`モデル: ${contextUsage.model}`}>
-              <span className="tab-meta-text">{modelLabel}</span>
-            </span>
-          )}
-          {contextUsage && (
-            <span
-              className="tab-context"
-              title={`コンテキスト ${formatTokens(contextUsage.contextTokens)} / ${formatTokens(contextUsage.contextWindow)}${modelTitleLine(contextUsage.model)}`}
-            >
-              <span className="tab-context-bar">
-                <span
-                  className="tab-context-fill"
-                  style={{ width: `${contextPct}%`, background: sidebarUsageColor(contextPct) }}
-                />
-              </span>
-              <span className="tab-context-num">{contextPct}%</span>
-            </span>
-          )}
+          {typeLabel && TypeIcon && <TypeIcon className="tab-type" aria-label={typeLabel} />}
+          <ContextRing usage={contextUsage} />
         </div>
         <span className="tab-actions">
           {/* Star / 🔒 の付け外し。キーが claudeSessionId なので未解決のタブには出さない */}

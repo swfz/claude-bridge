@@ -1,5 +1,5 @@
 /* セッションサイドバー。方針は「既定値は表示しない、例外だけ表示する」。
-   枠・背景色は使わず、色はグループ識別（ドット）と注意喚起（状態ドット・使用率バー）だけに使う。 */
+   枠・背景色は使わず、色はグループ識別（ドット）と注意喚起（状態ドット・使用率の輪）だけに使う。 */
 .session-tabs {
   --tab-hover-bg: color-mix(in srgb, var(--text-primary) 6%, transparent);
   --tab-selected-bg: color-mix(in srgb, var(--text-primary) 10%, transparent);
@@ -99,7 +99,7 @@
   scrollbar-color: var(--border) transparent;
 }
 
-/* ==== セッション行（2 行構成・カード枠なし） ==== */
+/* ==== セッション行（1 行構成・カード枠なし。詳細はホバーで TabHoverCard に出す） ==== */
 
 .tab {
   position: relative;
@@ -178,50 +178,39 @@
   line-height: 18px;
   font-weight: 400;
   color: var(--text-primary);
-  flex: 1;
+  /* 半分は先に確保し、足りない分はディレクトリ名側を縮める */
+  flex: 1 1 50%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 2 行目のメタ情報。行頭ドットの幅だけ字下げしてタイトルと頭を揃える */
-.tab-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding-left: 14px;
-  height: 16px;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--tab-faint);
-  white-space: nowrap;
-  overflow: hidden;
-}
-
-.tab-meta-item {
+/* ディレクトリ名（worktree 名）。右寄せの薄い文字。狭いときはタイトルより先に縮める */
+.tab-dir {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+  flex: 0 100 auto;
   min-width: 0;
-  flex-shrink: 1;
+  max-width: 35%;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--tab-faint);
 }
 
-.tab-meta-icon {
+.tab-dir-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-type {
   flex-shrink: 0;
   width: 12px;
   height: 12px;
-}
-
-.tab-meta-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tab-meta-text.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--tab-faint);
 }
 
 /* 自作グループや移動してきたタブのディレクトリ。出どころのグループ色の小ドット */
@@ -232,40 +221,33 @@
   flex-shrink: 0;
 }
 
-/* 使用率。右寄せの細いバー＋数値 */
+/* 使用率の輪。値が無いときも枠の幅は空けておく */
 .tab-context {
-  margin-left: auto;
   flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-variant-numeric: tabular-nums;
+  width: 14px;
+  height: 14px;
 }
 
-.tab-context-bar {
-  width: 40px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--meter-track);
-  overflow: hidden;
-}
-
-.tab-context-fill {
+.tab-context svg {
   display: block;
-  height: 100%;
-  border-radius: 2px;
+  /* 12 時の位置から時計回りに伸ばす */
+  transform: rotate(-90deg);
 }
 
-.tab-context-num {
-  min-width: 3ch;
-  text-align: right;
+.tab-context circle {
+  fill: none;
+  stroke-width: 2.5;
+}
+
+.tab-context-track {
+  stroke: var(--meter-track);
 }
 
 /* ==== 行の操作ボタン（右上に重ね、ホバー時だけ出す） ==== */
 
 .tab-actions {
   position: absolute;
-  top: 2px;
+  top: 1px;
   right: 4px;
   display: none;
   align-items: center;
@@ -280,9 +262,13 @@
   display: inline-flex;
 }
 
+/* タッチではカードが出ず、ボタンを全行に出すとディレクトリ名が読めなくなるので、
+   選択中の行と、選択できない停止中の行にだけ出す。使用率の輪は隠さない位置に置く */
 @media (hover: none) {
-  .tab-actions {
+  .tab.active .tab-actions,
+  .tab.dead .tab-actions {
     display: inline-flex;
+    right: 26px;
   }
 }
 
@@ -515,7 +501,7 @@
   height: 11px;
 }
 
-/* 1 行目の印同士・印とタイトルの間は行の gap（8px）より詰める */
+/* 印同士・印とタイトルの間は行の gap（8px）より詰める */
 .tab-row .tab-mark {
   margin-right: -4px;
 }
@@ -858,10 +844,4 @@
 .tab-mini-marks .tab-mark {
   width: 9px;
   height: 9px;
-}
-
-/* モデル名。全タブに付くので薄い等幅の文字に留める */
-.tab-model {
-  flex-shrink: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }

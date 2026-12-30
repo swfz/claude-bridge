@@ -187,7 +187,10 @@ test.describe('分岐先の入れ子', () => {
     expect(after[1].left - after[0].left).toBe(14);
     expect(after[2].left - after[0].left).toBe(28);
     expect(after[3].left).toBe(after[0].left);
-    await expect(page.locator('.tabs-list .tab.tab-fork-1 .tab-name')).toHaveAttribute('title', /分岐元: fork parent/);
+    await page.locator('.tabs-list .tab.tab-fork-1').hover();
+    await expect(page.locator('.tab-card')).toContainText('fork parent（/branch）');
+    await page.mouse.move(900, 500);
+    await expect(page.locator('.tab-card')).toHaveCount(0);
 
     if (SHOTS) {
       const list = page.locator('.tabs-list');
