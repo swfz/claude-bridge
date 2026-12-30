@@ -15,5 +15,23 @@
     "enabled": true,
     "labels": ["security", "renovate"]
   },
-  "labels": ["renovate"]
+  "labels": ["renovate"],
+  "packageRules": [
+    {
+      "description": "minor / patch は必須チェックが green なら自動マージする(major と、minor でも破壊的変更があり得る 0.x は対象外)",
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchCurrentVersion": "!/^0/",
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    },
+    {
+      "description": "GitHub Actions の digest 更新は必須チェックが green なら自動マージする",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    }
+  ]
 }
