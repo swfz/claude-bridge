@@ -124,9 +124,9 @@ test.describe('サイドバーの Fork（子セッション）', () => {
     await expect(child).toHaveClass(/tab-fork-1/);
     // 子のタイトルに親の ID（先頭 8 文字）を出さない
     await expect(child).not.toContainText('aaaaaaaa');
-    // 親はタブ名の title で示す（/branch の分岐先とは文言を分ける）
-    const title = await child.locator('.tab-name').getAttribute('title');
-    expect(title).toContain('Fork の子セッション（親: e2e 親のセッション');
+    // 親はホバーの詳細カードで示す（/branch の分岐先とは文言を分ける）
+    await child.hover();
+    await expect(page.locator('.tab-card')).toContainText('e2e 親のセッション（Fork');
     // Star・センシティブは引き継がない（付いていない）
     await expect(child.locator('.tab-mark-star')).toHaveCount(0);
     await expect(child.locator('.tab-mark-lock')).toHaveCount(0);

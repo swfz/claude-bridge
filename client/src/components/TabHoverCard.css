@@ -1,0 +1,50 @@
+/* サイドバーのタブの詳細カード（body 直下）。左位置と最大幅は JSX、上位置は計測して決める */
+.tab-card {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  width: max-content;
+  padding: 8px 10px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  font-size: 12px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.tab-card-title {
+  margin-bottom: 4px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.tab-card-rows {
+  margin: 0;
+}
+
+.tab-card-row {
+  display: flex;
+  gap: 8px;
+}
+
+.tab-card-row dt {
+  flex: 0 0 88px;
+  color: var(--text-secondary);
+}
+
+.tab-card-row dd {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab-card-row dd.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 18px;
+}
